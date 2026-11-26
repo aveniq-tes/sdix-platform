@@ -27,7 +27,7 @@ class DatasetUploadView(APIView):
         upload=request.FILES.get('file')
         max_bytes=settings.SDIX_MAX_UPLOAD_BYTES
         detected=validate_upload(upload,max_bytes)
-        checksum,size=hash_upload(upload,max_bytes)
+        checksum,size=hash_upload(upload,max_bytes,detected)
         # Serialize version-number allocation in PostgreSQL by locking the parent dataset.
         dataset=Dataset.objects.select_for_update().get(pk=dataset.pk)
         next_version=(dataset.versions.aggregate(maximum=Max('version_number'))['maximum'] or 0)+1
