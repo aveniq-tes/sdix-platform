@@ -1,9 +1,9 @@
 import re
 import uuid
 from pathlib import Path
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Max
-from django.core.files.storage import Storage
 from rest_framework import permissions, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
@@ -25,7 +25,7 @@ class DatasetUploadView(APIView):
         member=Membership.objects.filter(organization=dataset.organization,user=request.user,is_active=True).first()
         if member.role==Membership.Role.AUDITOR: raise PermissionDenied('Auditors cannot upload data.')
         upload=request.FILES.get('file')
-        max_bytes=getattr(__import__('django.conf').conf.settings,'SDIX_MAX_UPLOAD_BYTES',25*1024*1024)
+        max_bytes=settings.SDIX_MAX_UPLOAD_BYTES
         detected=validate_upload(upload,max_bytes)
         checksum,size=hash_upload(upload,max_bytes)
         # Serialize version-number allocation in PostgreSQL by locking the parent dataset.
@@ -34,7 +34,7 @@ class DatasetUploadView(APIView):
         safe_name=Path(upload.name).name
         safe_name=re.sub(r'[^A-Za-z0-9._ -]','_',safe_name).strip(' .')[:255] or 'uploaded-file'
         suffix=Path(safe_name).suffix.lower()
-        version=DatasetVersion.objects.create(dataset=dataset,version_number=next_version,label=f'Upload {next_version}',description='File received into private quarantine.',created_by=request.user,provenance_declaration={'declared_filename':safe_name})
+        version=DatasetVersion.objects.create(dataset=dataset,version_number=next_version,label=f'Upload {next_version}',description='File received into private quarantine.',created_by=request.user,checksum_sha256=checksum,byte_size=size,provenance_declaration={'declared_filename':safe_name})
         artifact=Artifact(dataset_version=version,original_filename=safe_name,detected_format=detected,checksum_sha256=checksum,byte_size=size,state=Artifact.State.QUARANTINED)
         try:
             artifact.file.save(f'{uuid.uuid4().hex}{suffix}',upload,save=False)
