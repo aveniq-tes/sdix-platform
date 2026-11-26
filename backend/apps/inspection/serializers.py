@@ -3,6 +3,7 @@ from .models import Finding,FindingReview,InspectionRun
 
 class InspectionRunSerializer(serializers.ModelSerializer):
     dataset_version_id=serializers.UUIDField(read_only=True)
+    artifact_id=serializers.UUIDField(read_only=True)
     requested_by=serializers.CharField(source='requested_by.username',read_only=True)
     class Meta:
         model=InspectionRun
@@ -10,6 +11,7 @@ class InspectionRunSerializer(serializers.ModelSerializer):
         read_only_fields=fields
 
 class FindingSerializer(serializers.ModelSerializer):
+    run_id=serializers.UUIDField(read_only=True)
     class Meta:
         model=Finding
         fields=['id','run_id','code','category','severity','title','description','recommendation','locator','confidence','created_at']
