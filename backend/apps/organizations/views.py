@@ -3,12 +3,14 @@ from .models import Membership, Organization
 from .serializers import MembershipSerializer, OrganizationSerializer
 
 class OrganizationListCreateView(generics.ListCreateAPIView):
+    required_scopes = {'GET': ['organizations.read']}
     serializer_class = OrganizationSerializer
     permission_classes = [permissions.IsAuthenticated]
     def get_queryset(self):
         return Organization.objects.filter(memberships__user=self.request.user, memberships__is_active=True).distinct()
 
 class OrganizationMembershipListView(generics.ListAPIView):
+    required_scopes = {'GET': ['organizations.read']}
     serializer_class = MembershipSerializer
     permission_classes = [permissions.IsAuthenticated]
     def get_queryset(self):
