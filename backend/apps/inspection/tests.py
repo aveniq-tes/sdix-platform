@@ -21,6 +21,7 @@ class InspectionAPITests(TestCase):
   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':SimpleUploadedFile(name,content)},format='multipart')
   self.assertEqual(response.status_code,201)
   artifact=Artifact.objects.get(pk=response.data['artifact_id'])
+  self.version=artifact.dataset_version
   self.addCleanup(artifact.file.storage.delete,artifact.file.name)
   return artifact
  def mark_clean(self,artifact):
