@@ -24,7 +24,8 @@
 ## Milestone 3 — Evidence and audit
 - [ ] Evidence registry and disclosure rules
 - [ ] Integrity metadata
-- [ ] Append-oriented audit events
+- [x] Append-oriented audit events (API/model layer)
+- [x] Tenant-scoped audit read API
 
 ## Milestone 4 — Rights and policy enforcement
 - [ ] Purpose/action grants, centralized policy interface, default-deny
