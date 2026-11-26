@@ -3,7 +3,8 @@
 ## Milestone 0 — Bootstrap
 - [x] Repository baseline, Django scaffold, health endpoint
 - [ ] Codespaces verification
-- [ ] Continuous integration
+- [x] CI workflow authored
+- [ ] CI run verified
 
 ## Milestone 1 — Tenant and dataset registry
 - [x] Organisation and membership models
