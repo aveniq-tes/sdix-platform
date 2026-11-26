@@ -1,0 +1,41 @@
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+from apps.organizations.models import Membership,Organization
+from apps.datasets.models import Dataset
+from .models import APIKey
+from .services import create_api_key
+
+User=get_user_model()
+class APIKeyAuthenticationTests(TestCase):
+ def setUp(self):
+  self.user=User.objects.create_user(username='key-owner',password='Strong-password-123')
+  self.org=Organization.objects.create(name='Key org',slug='key-org')
+  Membership.objects.create(organization=self.org,user=self.user,role='owner')
+  self.dataset=Dataset.objects.create(organization=self.org,name='Key dataset',created_by=self.user)
+  self.client=APIClient()
+ def test_key_authenticates_and_scoped_read_works(self):
+  key,token=create_api_key(organization=self.org,user=self.user,name='read key',scopes=['organizations.read','datasets.read'])
+  response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(response.status_code,200)
+  self.assertEqual(key.secret_hash,APIKey.hash_secret(token.split('.',1)[1]))
+ def test_read_scope_cannot_write_dataset(self):
+  key,token=create_api_key(organization=self.org,user=self.user,name='read only',scopes=['datasets.read'])
+  response=self.client.post(f'/api/v1/organizations/{self.org.pk}/datasets/',{'name':'Unauthorized'},format='json',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(response.status_code,403)
+ def test_revoked_key_is_rejected(self):
+  key,token=create_api_key(organization=self.org,user=self.user,name='revocable',scopes=['datasets.read'])
+  key.revoked_at=__import__('django.utils.timezone',fromlist=['now']).now();key.save(update_fields=['revoked_at'])
+  response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(response.status_code,401)
+ def test_expired_key_is_rejected(self):
+  from django.utils import timezone
+  from datetime import timedelta
+  key,token=create_api_key(organization=self.org,user=self.user,name='expired',scopes=['datasets.read'],expires_at=timezone.now()-timedelta(days=1))
+  response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(response.status_code,401)
+ def test_inactive_membership_invalidates_key(self):
+  key,token=create_api_key(organization=self.org,user=self.user,name='membership',scopes=['datasets.read'])
+  Membership.objects.filter(organization=self.org,user=self.user).update(is_active=False)
+  response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(response.status_code,401)
