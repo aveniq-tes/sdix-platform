@@ -38,7 +38,7 @@ class IntakeTests(TestCase):
   artifact=Artifact.objects.get(pk=response.data['artifact_id'])
   self.addCleanup(artifact.file.storage.delete,artifact.file.name)
  def test_rejects_invalid_utf8_text(self):
-  bad=SimpleUploadedFile('invalid.txt',b'hello\\xff')
+  bad=SimpleUploadedFile('invalid.txt',b'hello\xff')
   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':bad},format='multipart')
   self.assertEqual(response.status_code,400)
  def test_rejects_unapproved_extension(self):
