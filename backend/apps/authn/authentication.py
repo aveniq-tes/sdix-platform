@@ -1,4 +1,5 @@
 import hmac
+from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from apps.organizations.models import Membership
@@ -22,7 +23,7 @@ class APIKeyAuthentication(BaseAuthentication):
             raise AuthenticationFailed('Invalid SDIX API key.')
         if not key.is_valid:
             raise AuthenticationFailed('API key is expired, revoked, or no longer authorized.')
-        APIKey.objects.filter(pk=key.pk).update(last_used_at=__import__('django.utils.timezone',fromlist=['now']).now())
+        APIKey.objects.filter(pk=key.pk).update(last_used_at=timezone.now())
         return key.user,key
     def authenticate_header(self,request):
         return 'Bearer'
