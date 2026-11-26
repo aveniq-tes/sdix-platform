@@ -1,3 +1,4 @@
+from apps.authn.permissions import APIKeyScopePermission
 from django.db import transaction
 from rest_framework import generics, permissions
 from rest_framework.exceptions import NotFound, PermissionDenied
