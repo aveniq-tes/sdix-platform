@@ -28,7 +28,10 @@ def validate_upload(upload, max_bytes):
     if detected=='json':
         try:
             upload.seek(0)
-            payload=json.load(io.TextIOWrapper(upload,encoding='utf-8-sig'))
+            json_bytes=upload.read(max_bytes+1)
+            if len(json_bytes)>max_bytes:
+                raise ValueError('JSON exceeds the limit.')
+            payload=json.loads(json_bytes.decode('utf-8-sig'))
             if not isinstance(payload,(dict,list)):
                 raise ValueError('JSON root must be an object or array.')
         except (ValueError,UnicodeDecodeError,RecursionError):
