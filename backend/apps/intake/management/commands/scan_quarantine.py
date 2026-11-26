@@ -40,10 +40,14 @@ class Command(BaseCommand):
         parser.add_argument('--once',action='store_true',help='Process one batch and exit.')
         parser.add_argument('--batch-size',type=int,default=10)
         parser.add_argument('--poll-seconds',type=float,default=5)
+        parser.add_argument('--retry-failed',action='store_true',help='Retry artifacts in failed state.')
     def handle(self,*args,**options):
         batch=max(1,min(options['batch_size'],100))
         while True:
-            ids=list(Artifact.objects.filter(state__in=[Artifact.State.QUARANTINED,Artifact.State.FAILED]).order_by('created_at').values_list('pk',flat=True)[:batch])
+            states=[Artifact.State.QUARANTINED]
+            if options['retry_failed']:
+                states.append(Artifact.State.FAILED)
+            ids=list(Artifact.objects.filter(state__in=states).order_by('created_at').values_list('pk',flat=True)[:batch])
             if not ids:
                 if options['once']:
                     self.stdout.write('No quarantine artifacts to scan.')
