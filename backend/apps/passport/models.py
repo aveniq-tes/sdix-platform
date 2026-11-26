@@ -31,8 +31,10 @@ class PassportSnapshot(models.Model):
             raise ValidationError('Passport snapshots are immutable.')
         if self.dataset_version.dataset.organization_id!=self.organization_id:
             raise ValidationError('Passport must belong to the dataset organisation.')
-        if len(self.checksum_sha256)!=64 or any(c not in '0123456789abcdef' for c in self.checksum_sha256):
-            raise ValidationError('Invalid Passport SHA-256 digest.')
+        canonical=json.dumps(self.content,sort_keys=True,separators=(',',':'),ensure_ascii=False,default=str)
+        expected=hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+        if self.checksum_sha256!=expected:
+            raise ValidationError('Passport checksum does not match content.')
         super().save(*args,**kwargs)
     def delete(self,*args,**kwargs):
         raise ValidationError('Passport snapshots are retained.')
