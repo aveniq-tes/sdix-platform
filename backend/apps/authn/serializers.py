@@ -18,3 +18,7 @@ class APIKeyCreateSerializer(serializers.Serializer):
  def validate_scopes(self,value):
   if len(value)!=len(set(value)): raise serializers.ValidationError('Duplicate scopes are not allowed.')
   return value
+ def validate_expires_at(self,value):
+  from django.utils import timezone
+  if value and value<=timezone.now(): raise serializers.ValidationError('Expiry must be in the future.')
+  return value
