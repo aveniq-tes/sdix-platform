@@ -1,6 +1,8 @@
 import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
+import hashlib
+import json
 from django.db import models
 from apps.organizations.models import Organization
 
