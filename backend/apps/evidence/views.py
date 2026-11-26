@@ -45,6 +45,8 @@ class ClaimDetailView(generics.RetrieveAPIView):
 
 class ClaimEvidenceListCreateView(generics.ListCreateAPIView):
     serializer_class=ClaimEvidenceLinkSerializer
+    def get_serializer_class(self):
+        return EvidenceItemSerializer if self.request.method=='POST' else ClaimEvidenceLinkSerializer
     permission_classes=[permissions.IsAuthenticated]
     def get_claim(self): return get_claim_for_user(self.request,self.kwargs['claim_id'])
     def get_queryset(self):
