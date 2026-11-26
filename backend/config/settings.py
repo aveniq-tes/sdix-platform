@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "apps.organizations",
     "apps.datasets",
     "apps.audit",
+    "apps.intake",
 ]
 
 MIDDLEWARE = [
@@ -95,6 +96,13 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+SDIX_PRIVATE_UPLOAD_ROOT = Path(os.getenv("SDIX_PRIVATE_UPLOAD_ROOT", REPOSITORY_ROOT / "private_uploads"))
+SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
+DATA_UPLOAD_MAX_NUMBER_FILES = 1
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 10
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
 
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
