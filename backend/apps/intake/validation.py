@@ -49,15 +49,29 @@ def validate_upload(upload, max_bytes):
     return detected
 
 
-def hash_upload(upload, max_bytes):
+def hash_upload(upload, max_bytes, detected_format):
+    import codecs
     import hashlib
     digest=hashlib.sha256()
+    decoder=codecs.getincrementaldecoder('utf-8-sig')() if detected_format in {'csv','text'} else None
     counted=0
     upload.seek(0)
     for chunk in upload.chunks():
         counted += len(chunk)
         if counted > max_bytes:
             raise ValidationError({'file':'File exceeds configured upload limit.'})
+        if b'\\x00' in chunk and detected_format in {'csv','text'}:
+            raise ValidationError({'file':'Null-byte content is not accepted for text formats.'})
+        if decoder is not None:
+            try:
+                decoder.decode(chunk,final=False)
+            except UnicodeDecodeError:
+                raise ValidationError({'file':'Text files must use valid UTF-8 encoding.'})
         digest.update(chunk)
+    if decoder is not None:
+        try:
+            decoder.decode(b'',final=True)
+        except UnicodeDecodeError:
+            raise ValidationError({'file':'Text files must use valid UTF-8 encoding.'})
     upload.seek(0)
     return digest.hexdigest(), counted
