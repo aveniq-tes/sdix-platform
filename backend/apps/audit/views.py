@@ -1,3 +1,4 @@
+from apps.authn.permissions import APIKeyScopePermission
 from rest_framework import generics, permissions
 from rest_framework.exceptions import NotFound
 from apps.organizations.models import Membership, Organization
