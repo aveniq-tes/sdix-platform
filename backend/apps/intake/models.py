@@ -1,0 +1,45 @@
+import uuid
+from pathlib import Path
+from django.core.exceptions import ValidationError
+from django.db import models
+from .storage import quarantine_storage
+
+class Artifact(models.Model):
+    class State(models.TextChoices):
+        QUARANTINED = 'quarantined', 'Quarantined'
+        SCANNING = 'scanning', 'Scanning'
+        CLEAN = 'clean', 'Clean'
+        REJECTED = 'rejected', 'Rejected'
+        FAILED = 'failed', 'Failed'
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    dataset_version = models.ForeignKey('datasets.DatasetVersion', on_delete=models.PROTECT, related_name='artifacts')
+    file = models.FileField(storage=quarantine_storage, upload_to='pending/')
+    original_filename = models.CharField(max_length=255)
+    detected_format = models.CharField(max_length=16)
+    checksum_sha256 = models.CharField(max_length=64)
+    byte_size = models.PositiveBigIntegerField()
+    state = models.CharField(max_length=16, choices=State.choices, default=State.QUARANTINED)
+    scanner_name = models.CharField(max_length=80, blank=True)
+    scanner_version = models.CharField(max_length=80, blank=True)
+    scan_details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['state','created_at'], name='intake_state_created_idx')]
+    def save(self, *args, **kwargs):
+        if not self._state.adding and self.state != self._original_state:
+            transitions = {
+                self.State.QUARANTINED: {self.State.SCANNING,self.State.REJECTED,self.State.FAILED},
+                self.State.SCANNING: {self.State.CLEAN,self.State.REJECTED,self.State.FAILED},
+                self.State.FAILED: {self.State.SCANNING,self.State.REJECTED},
+                self.State.CLEAN: {self.State.REJECTED},
+                self.State.REJECTED: set(),
+            }
+            if self.state not in transitions.get(self._original_state,set()):
+                raise ValidationError('Invalid artifact state transition.')
+        super().save(*args, **kwargs)
+        self._original_state = self.state
+    def delete(self, *args, **kwargs):
+        raise ValidationError('Artifacts are retained; deletion requires a governed retention workflow.')
+    def __str__(self): return f'{self.detected_format} artifact {self.id} ({self.state})'
