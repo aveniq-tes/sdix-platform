@@ -47,13 +47,13 @@ def build_passport(version):
     security={'artifact_state':artifact.state if artifact else 'not_uploaded','format':artifact.detected_format if artifact else None,'sha256':artifact.checksum_sha256 if artifact else version.checksum_sha256 or None,'size_bytes':artifact.byte_size if artifact else version.byte_size,'scanner':artifact.scanner_name if artifact else None,'scanner_version':artifact.scanner_version if artifact else None,'scan_result':artifact.scan_details.get('result') if artifact else None}
     related_targets=[('dataset',str(dataset.pk)),('dataset_version',str(version.pk))]
     related_targets.extend(('artifact',str(item.pk)) for item in version.artifacts.all())
-    related_targets.extend(('claim',str(item.pk)) for item in claims)
-    related_targets.extend(('access_grant',str(item.pk)) for item in grants)
+    related_targets.extend(('claim',item['id']) for item in claims)
+    related_targets.extend(('access_grant',item['id']) for item in grants)
     if latest_run: related_targets.append(('inspection_run',str(latest_run.pk)))
-    history_query=dataset.organization.audit_events.none()
+    target_filter=Q()
     for target_type,target_id in related_targets:
-        history_query=history_query|dataset.organization.audit_events.filter(target_type=target_type,target_id=target_id)
-    history=list(history_query.order_by('-created_at').values('event_type','target_type','target_id','created_at')[:20])
+        target_filter|=Q(target_type=target_type,target_id=target_id)
+    history=list(dataset.organization.audit_events.filter(target_filter).order_by('-created_at').values('event_type','target_type','target_id','created_at')[:20])
     content={
         'schema_version':SCHEMA_VERSION,'generated_at':timezone.now().isoformat(),'visibility':'organization',
         'dataset':{'id':str(dataset.pk),'name':dataset.name,'description':dataset.description,'status':dataset.status,'tags':dataset.tags,'created_at':dataset.created_at.isoformat()},
