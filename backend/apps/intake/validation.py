@@ -40,7 +40,7 @@ def validate_upload(upload, max_bytes):
             upload.seek(0)
     elif detected=='csv':
         try:
-            rows=csv.reader(io.StringIO(text))
+            rows=csv.reader(io.StringIO(text),strict=True)
             first=next(rows,None)
             if first is None or not first or not any(cell.strip() for cell in first):
                 raise ValueError('No header/row content.')
