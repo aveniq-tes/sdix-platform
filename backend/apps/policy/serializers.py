@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework import serializers
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.organizations.models import Organization
@@ -41,7 +42,8 @@ class AccessGrantSerializer(serializers.ModelSerializer):
         evidence = data.get('evidence_item')
         if evidence and evidence.organization_id != org.pk:
             raise serializers.ValidationError({'evidence_item':'Evidence belongs to another organisation.'})
-        if data.get('expires_at') and data.get('starts_at') and data['expires_at'] <= data['starts_at']:
+        starts=data.get('starts_at') or timezone.now()
+        if data.get('expires_at') and data['expires_at'] <= starts:
             raise serializers.ValidationError({'expires_at':'Expiry must be later than the start date.'})
         return data
     def create(self, validated_data):
@@ -65,8 +67,8 @@ class GrantEventSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'event_type':'Invalid grant lifecycle transition.'})
         if event_type in {'approved','rejected'} and actor.pk==grant.grantor_id:
             raise serializers.ValidationError({'event_type':'Grantors cannot approve or reject their own grants.'})
-        if event_type=='approved' and grant.action in {AccessGrant.Action.TRAIN,AccessGrant.Action.FINE_TUNE,AccessGrant.Action.REDISTRIBUTE,AccessGrant.Action.PUBLISH,AccessGrant.Action.EXTERNAL_SHARE} and not grant.evidence_item_id:
-            raise serializers.ValidationError({'event_type':'High-impact grants require evidence.'})
+        if event_type=='approved' and not grant.evidence_item_id:
+            raise serializers.ValidationError({'event_type':'A grant requires linked evidence before approval.'})
         return data
     def create(self, validated_data):
         validated_data['grant'] = self.context['grant']
