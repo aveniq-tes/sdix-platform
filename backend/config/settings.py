@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "apps.intake",
     "apps.evidence",
     "apps.policy",
+    "apps.inspection",
     "apps.authn",
     "apps.inspection",
 ]
