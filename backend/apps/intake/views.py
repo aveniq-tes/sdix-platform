@@ -1,3 +1,4 @@
+from apps.authn.permissions import APIKeyScopePermission
 import re
 import uuid
 from pathlib import Path
@@ -17,7 +18,7 @@ from .validation import hash_upload, validate_upload
 
 class DatasetUploadView(APIView):
     required_scopes = {'POST': ['uploads.create']}
-    permission_classes=[permissions.IsAuthenticated]
+    permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     parser_classes=[MultiPartParser,FormParser]
     @transaction.atomic
     def post(self,request,dataset_id):
