@@ -10,6 +10,7 @@ User = get_user_model()
 BASE_ACTIONS = [
     'dataset.metadata.read', 'dataset.metadata.update', 'dataset.upload',
     'dataset.inspect', 'claim.create', 'evidence.create', 'claim.review', 'audit.read',
+    'inspection.run', 'finding.review', 'passport.create', 'passport.read',
 ]
 
 class AccessGrantSerializer(serializers.ModelSerializer):
