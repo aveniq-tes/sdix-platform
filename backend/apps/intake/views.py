@@ -16,6 +16,7 @@ from .models import Artifact
 from .validation import hash_upload, validate_upload
 
 class DatasetUploadView(APIView):
+    required_scopes = {'POST': ['uploads.create']}
     permission_classes=[permissions.IsAuthenticated]
     parser_classes=[MultiPartParser,FormParser]
     @transaction.atomic
