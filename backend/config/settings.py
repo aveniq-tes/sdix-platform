@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "apps.evidence",
     "apps.policy",
     "apps.authn",
+    "apps.inspection",
 ]
 
 MIDDLEWARE = [
