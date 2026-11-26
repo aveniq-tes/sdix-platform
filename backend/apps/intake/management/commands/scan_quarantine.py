@@ -1,4 +1,6 @@
 import time
+from datetime import timedelta
+from django.utils import timezone
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -34,6 +36,21 @@ def process_artifact(artifact_id,scanner=None):
         record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
         return Artifact.State.FAILED
 
+def recover_stale_scans(stale_minutes=15):
+    cutoff=timezone.now()-timedelta(minutes=stale_minutes)
+    stale_ids=list(Artifact.objects.filter(state=Artifact.State.SCANNING,updated_at__lt=cutoff).values_list('pk',flat=True))
+    recovered=0
+    for artifact_id in stale_ids:
+        with transaction.atomic():
+            artifact=Artifact.objects.select_for_update().filter(pk=artifact_id,state=Artifact.State.SCANNING,updated_at__lt=cutoff).first()
+            if artifact is None: continue
+            artifact.state=Artifact.State.FAILED
+            artifact.scan_details={'error_type':'stale_worker_recovery'}
+            artifact.save(update_fields=['state','scan_details','updated_at'])
+            record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
+            recovered+=1
+    return recovered
+
 class Command(BaseCommand):
     help='Scan private quarantine artifacts using a ClamAV daemon. Fails closed.'
     def add_arguments(self,parser):
@@ -41,9 +58,13 @@ class Command(BaseCommand):
         parser.add_argument('--batch-size',type=int,default=10)
         parser.add_argument('--poll-seconds',type=float,default=5)
         parser.add_argument('--retry-failed',action='store_true',help='Retry artifacts in failed state.')
+        parser.add_argument('--stale-minutes',type=int,default=15)
     def handle(self,*args,**options):
         batch=max(1,min(options['batch_size'],100))
         while True:
+            recovered=recover_stale_scans(options['stale_minutes'])
+            if recovered:
+                self.stdout.write(f'Recovered {recovered} stale scans.')
             states=[Artifact.State.QUARANTINED]
             if options['retry_failed']:
                 states.append(Artifact.State.FAILED)
