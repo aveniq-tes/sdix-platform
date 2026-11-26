@@ -41,3 +41,7 @@ Claims, evidence items, links, and assessments are append-oriented. Each create/
 
 ## Out of scope
 This first implementation does not adjudicate legal rights, fetch external sites, validate document authenticity, or create a single numeric trust score. It provides traceable records and review workflows only.
+
+
+## Implementation status
+Claim, EvidenceItem, ClaimEvidenceLink, and ClaimAssessment models and tenant-scoped API endpoints are implemented in the repository. Claims and evidence are immutable, assessment history is append-only, and verification is restricted to authorized human reviewers who are not the claim declarant. External evidence URLs are stored as HTTPS references only and are never fetched. Tests are authored but not executed. File attachments, disclosure controls, and legal/right adjudication remain out of scope for this iteration.
