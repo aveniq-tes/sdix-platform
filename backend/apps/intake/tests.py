@@ -28,6 +28,16 @@ class IntakeTests(TestCase):
   self.assertEqual(artifact.file.name.split('/')[-1].split('.')[0].isalnum(),True)
   with self.assertRaises(ValueError): artifact.file.storage.url(artifact.file.name)
   self.addCleanup(artifact.file.storage.delete,artifact.file.name)
+  version=artifact.dataset_version
+  self.assertEqual(version.checksum_sha256,response.data['sha256'])
+  self.assertEqual(version.byte_size,len(raw))
+ def test_json_upload_is_accepted_into_quarantine(self):
+  file=SimpleUploadedFile('records.json',b'{"records":[{"x":1}]}',content_type='application/json')
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
+  self.assertEqual(response.status_code,201)
+  self.assertEqual(response.data['format'],'json')
+  artifact=Artifact.objects.get(pk=response.data['artifact_id'])
+  self.addCleanup(artifact.file.storage.delete,artifact.file.name)
  def test_rejects_unapproved_extension(self):
   file=SimpleUploadedFile('script.py',b'print(1)',content_type='text/plain')
   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
