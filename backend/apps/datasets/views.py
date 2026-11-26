@@ -1,3 +1,4 @@
+from apps.authn.permissions import APIKeyScopePermission
 from django.db import transaction
 from django.db.models import Max
 from rest_framework import generics, permissions
