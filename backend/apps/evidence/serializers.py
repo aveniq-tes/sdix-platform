@@ -35,6 +35,10 @@ class EvidenceItemSerializer(serializers.ModelSerializer):
         model=EvidenceItem
         fields=['id','dataset','dataset_version','kind','title','description','source_uri','checksum_sha256','metadata','created_by','created_at','relation','link_note']
         read_only_fields=['id','created_by','created_at']
+    def validate_checksum_sha256(self,value):
+        if value and (len(value)!=64 or any(c not in '0123456789abcdefABCDEF' for c in value)):
+            raise serializers.ValidationError('Expected a 64-character SHA-256 hexadecimal digest.')
+        return value.lower()
     def validate(self,data):
         claim=self.context['claim']
         dataset=data.get('dataset') or claim.dataset
