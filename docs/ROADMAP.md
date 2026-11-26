@@ -36,8 +36,15 @@
 - [x] Tenant-scoped audit read API
 
 ## Milestone 4 — Rights and policy enforcement
-- [ ] Purpose/action grants, centralized policy interface, default-deny
-- [ ] Approval/revocation lifecycle and decision audit
+- [x] Purpose/action grant model and subject/version scoping
+- [x] Pending/approve/reject/revoke lifecycle events
+- [x] Evidence required for grant approval
+- [x] Central default-deny policy evaluation service
+- [x] Baseline tenant role decisions and sensitive-action grants
+- [x] Policy decision records and audit events
+- [x] Policy API tests authored
+- [ ] Runtime verification and security review
+- [ ] Integrate PEP checks into all sensitive data operations
 
 ## Milestone 5 — Inspection engine
 - [ ] Coordinator/run lifecycle and inspector contract
