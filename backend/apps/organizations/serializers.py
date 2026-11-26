@@ -2,6 +2,7 @@ from django.db import transaction
 from django.utils.text import slugify
 from rest_framework import serializers
 from .models import Membership, Organization
+from apps.audit.services import record_event
 
 class OrganizationSerializer(serializers.ModelSerializer):
     current_user_role = serializers.SerializerMethodField()
@@ -23,6 +24,7 @@ class OrganizationSerializer(serializers.ModelSerializer):
         with transaction.atomic():
             org = Organization.objects.create(slug=slug, **validated_data)
             Membership.objects.create(organization=org, user=request.user, role=Membership.Role.OWNER)
+            record_event(organization=org, actor=request.user, event_type='organization.created', target_type='organization', target_id=org.pk, request=request, metadata={'member_role':'owner'})
         return org
 
 class MembershipSerializer(serializers.ModelSerializer):
