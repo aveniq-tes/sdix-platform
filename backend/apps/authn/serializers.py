@@ -4,7 +4,7 @@ from .models import APIKey
 VALID_SCOPES={
  'organizations.read','datasets.read','datasets.write','uploads.create',
  'claims.read','claims.write','evidence.write','reviews.write','audit.read',
- 'grants.read','grants.manage','policy.check','inspection.read','inspection.run','findings.read','findings.review',
+ 'grants.read','grants.manage','policy.check','inspection.read','inspection.run','findings.read','findings.review','inspection.read','inspection.run','findings.read','findings.review',
 }
 class APIKeyMetadataSerializer(serializers.ModelSerializer):
  class Meta:
