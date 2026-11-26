@@ -12,4 +12,5 @@ urlpatterns = [
     path("health/", health_check, name="health"),
     path("api/v1/organizations/", include("apps.organizations.urls")),
     path("api/v1/", include("apps.datasets.urls")),
+    path("api/v1/", include("apps.audit.urls")),
 ]
