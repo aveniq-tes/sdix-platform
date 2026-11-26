@@ -22,6 +22,7 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/apps/evidence: claim/evidence records and review assessment APIs
 - backend/apps/policy: purpose-bound grants, approval/revocation, default-deny decisions
 - backend/apps/authn: hashed scoped API keys, issuance, expiry, revocation
+- backend/apps/inspection: bounded CSV/JSON inspection, findings and review API
 - docs: architecture decisions and roadmap
 
 ## Development
