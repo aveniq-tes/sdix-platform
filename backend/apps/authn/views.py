@@ -25,6 +25,7 @@ class OrganizationAPIKeyListCreateView(generics.ListAPIView):
     allow_api_keys=False
     def get_org(self): return get_admin_org(self.request,self.kwargs['organization_id'])
     def get_queryset(self): return APIKey.objects.filter(organization=self.get_org()).select_related('user')
+    @transaction.atomic
     def post(self,request,organization_id):
         org=get_admin_org(request,organization_id)
         serializer=APIKeyCreateSerializer(data=request.data)
@@ -38,6 +39,7 @@ class OrganizationAPIKeyListCreateView(generics.ListAPIView):
 class APIKeyRevokeView(generics.GenericAPIView):
     permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     allow_api_keys=False
+    @transaction.atomic
     def post(self,request,key_id):
         key=APIKey.objects.filter(pk=key_id,organization__memberships__user=request.user,organization__memberships__is_active=True).first()
         if not key: raise NotFound('API key not found.')
