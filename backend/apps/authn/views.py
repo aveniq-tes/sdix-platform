@@ -1,3 +1,4 @@
+from apps.authn.permissions import APIKeyScopePermission
 from django.utils import timezone
 from django.db import transaction
 from rest_framework import generics,permissions
@@ -20,7 +21,7 @@ def get_admin_org(request,org_id):
 
 class OrganizationAPIKeyListCreateView(generics.ListAPIView):
     serializer_class=APIKeyMetadataSerializer
-    permission_classes=[permissions.IsAuthenticated]
+    permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     allow_api_keys=False
     def get_org(self): return get_admin_org(self.request,self.kwargs['organization_id'])
     def get_queryset(self): return APIKey.objects.filter(organization=self.get_org()).select_related('user')
@@ -35,7 +36,7 @@ class OrganizationAPIKeyListCreateView(generics.ListAPIView):
         return Response(payload,status=status.HTTP_201_CREATED)
 
 class APIKeyRevokeView(generics.GenericAPIView):
-    permission_classes=[permissions.IsAuthenticated]
+    permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     allow_api_keys=False
     def post(self,request,key_id):
         key=APIKey.objects.filter(pk=key_id,organization__memberships__user=request.user,organization__memberships__is_active=True).first()
