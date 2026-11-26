@@ -23,7 +23,14 @@
 - [ ] Archive/parser resource protections
 
 ## Milestone 3 — Evidence and audit
-- [ ] Evidence registry and disclosure rules
+- [x] Immutable claim/evidence records and claim-evidence links
+- [x] Append-only assessment history and scoped review state
+- [x] Human-only verification and no self-verification rule
+- [x] Tenant-scoped claim/evidence/review APIs
+- [x] HTTPS-only external references (no fetching)
+- [x] Evidence API tests authored
+- [ ] Runtime verification and security review
+- [ ] Evidence disclosure policies and file attachments
 - [ ] Integrity metadata
 - [x] Append-oriented audit events (API/model layer)
 - [x] Tenant-scoped audit read API
