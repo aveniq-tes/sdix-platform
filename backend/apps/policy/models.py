@@ -88,7 +88,7 @@ class GrantEvent(models.Model):
         member=Membership.objects.filter(organization=self.grant.organization,user=self.actor,is_active=True,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).first()
         if not member: raise ValidationError('Only an active owner/admin may change grant lifecycle.')
         if self.event_type in {'approved','rejected'} and self.actor_id==self.grant.grantor_id: raise ValidationError('Grantors cannot approve or reject their own grants.')
-        if self.event_type=='approved' and self.grant.action in {AccessGrant.Action.TRAIN,AccessGrant.Action.FINE_TUNE,AccessGrant.Action.REDISTRIBUTE,AccessGrant.Action.PUBLISH,AccessGrant.Action.EXTERNAL_SHARE} and not self.grant.evidence_item_id: raise ValidationError('High-impact grants require linked evidence.')
+        if self.event_type=='approved' and not self.grant.evidence_item_id: raise ValidationError('Grants require linked evidence before approval.')
         super().save(*args,**kwargs)
     def delete(self,*args,**kwargs): raise ValidationError('Grant lifecycle history is append-only.')
 
