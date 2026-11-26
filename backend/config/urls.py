@@ -17,4 +17,5 @@ urlpatterns = [
     path("api/v1/", include("apps.evidence.urls")),
     path("api/v1/", include("apps.policy.urls")),
     path("api/v1/", include("apps.authn.urls")),
+    path("api/v1/", include("apps.inspection.urls")),
 ]
