@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Max
 from rest_framework import generics, permissions
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -47,7 +48,10 @@ class DatasetVersionListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         ds, _ = self.get_dataset_and_membership()
         return DatasetVersion.objects.filter(dataset=ds).select_related('created_by')
+    @transaction.atomic
     def perform_create(self, serializer):
         ds, _ = self.get_dataset_and_membership()
+        # Lock the parent dataset in PostgreSQL to serialize version allocation.
+        ds = Dataset.objects.select_for_update().get(pk=ds.pk)
         latest = ds.versions.aggregate(max_number=Max('version_number'))['max_number'] or 0
         serializer.save(dataset=ds,created_by=self.request.user,version_number=latest+1)
