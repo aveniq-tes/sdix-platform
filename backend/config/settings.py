@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "apps.organizations",
     "apps.datasets",
+    "apps.audit",
 ]
 
 MIDDLEWARE = [
