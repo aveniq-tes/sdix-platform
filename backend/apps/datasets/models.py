@@ -20,7 +20,7 @@ class Dataset(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
         ordering = ['-created_at']
-        indexes = [models.Index(fields=['organization','status']), models.Index(fields=['organization','created_at'])]
+        indexes = [models.Index(fields=['organization','status'], name='datasets_org_status_idx'), models.Index(fields=['organization','created_at'], name='datasets_org_created_idx')]
 
 class DatasetVersion(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -37,7 +37,7 @@ class DatasetVersion(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta:
         ordering = ['-version_number']
-        constraints = [models.UniqueConstraint(fields=['dataset','version_number'], name='unique_dataset_version_number')]
+        constraints = [models.UniqueConstraint(fields=['dataset','version_number'], name='unique_dataset_version_number'), models.CheckConstraint(condition=models.Q(version_number__gte=1), name='dataset_version_positive')]
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise ValidationError('Dataset versions are immutable; create a new version.')
