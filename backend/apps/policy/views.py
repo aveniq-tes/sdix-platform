@@ -64,6 +64,7 @@ class GrantEventListCreateView(generics.ListCreateAPIView):
     @transaction.atomic
     def perform_create(self, serializer):
         grant,member = get_grant(self.request,self.kwargs['grant_id'])
+        grant = AccessGrant.objects.select_for_update().get(pk=grant.pk)
         if member.role not in ADMIN:
             raise PermissionDenied('Only owners and admins may change grant lifecycle.')
         event = serializer.save()
