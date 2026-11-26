@@ -12,12 +12,8 @@ BASELINE = {
     'evidence.create': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER},
     'claim.review': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.AUDITOR},
     'audit.read': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.AUDITOR},
-    'inspection.run': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER},
-    'finding.review': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER,Membership.Role.AUDITOR},
     'passport.create': {Membership.Role.OWNER,Membership.Role.ADMIN},
     'passport.read': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER,Membership.Role.AUDITOR},
-    'inspection.run': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER},
-    'finding.review': {Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER,Membership.Role.AUDITOR},
 }
 GRANT_REQUIRED = set(AccessGrant.Action.values)
 
