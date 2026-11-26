@@ -31,7 +31,7 @@ class IntakeTests(TestCase):
   self.assertEqual(version.checksum_sha256,response.data['sha256'])
   self.assertEqual(version.byte_size,len(raw))
  def test_scan_worker_marks_clean_result(self):
-  raw=b'a,b\\n1,2\\n'
+  raw=b'a,b\n1,2\n'
   file=SimpleUploadedFile('clean.csv',raw)
   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
   artifact=Artifact.objects.get(pk=response.data['artifact_id'])
