@@ -1,3 +1,4 @@
+from apps.authn.permissions import APIKeyScopePermission
 from rest_framework import generics, permissions
 from .models import Membership, Organization
 from .serializers import MembershipSerializer, OrganizationSerializer
