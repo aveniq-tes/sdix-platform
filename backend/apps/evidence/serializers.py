@@ -95,6 +95,8 @@ class ClaimAssessmentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'method':'Only a human review can verify a claim.'})
         if status_value==ClaimAssessment.Status.VERIFIED and reviewer.pk==claim.created_by_id:
             raise serializers.ValidationError({'status':'The claim declarant cannot verify their own claim.'})
+        if status_value==ClaimAssessment.Status.VERIFIED and not claim.evidence_links.exists():
+            raise serializers.ValidationError({'status':'Attach evidence before verifying this claim.'})
         return data
     def create(self,validated_data):
         validated_data['claim']=self.context['claim']
