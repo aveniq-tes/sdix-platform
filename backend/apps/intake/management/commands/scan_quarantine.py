@@ -21,19 +21,26 @@ def process_artifact(artifact_id,scanner=None):
             result=scanner.scan_stream(source,settings.SDIX_MAX_UPLOAD_BYTES)
         new_state=Artifact.State.CLEAN if result['result']=='clean' else Artifact.State.REJECTED
         version=artifact.dataset_version
-        artifact.state=new_state
-        artifact.scanner_name='ClamAV'
-        artifact.scanner_version=scanner.version()[:80]
-        artifact.scan_details={'response':result['response'][:500],'bytes_scanned':result['bytes_scanned'],'result':result['result']}
-        artifact.save(update_fields=['state','scanner_name','scanner_version','scan_details','updated_at'])
-        record_event(organization=version.dataset.organization,actor=None,event_type='artifact.scan.completed',target_type='artifact',target_id=artifact.pk,metadata={'status':new_state})
+        scanner_version=scanner.version()
+        if not scanner_version or 'ERROR' in scanner_version.upper():
+            raise ScannerUnavailable('ClamAV version could not be verified.')
+        with transaction.atomic():
+            artifact=Artifact.objects.select_for_update().get(pk=artifact.pk)
+            artifact.state=new_state
+            artifact.scanner_name='ClamAV'
+            artifact.scanner_version=scanner_version[:80]
+            artifact.scan_details={'response':result['response'][:500],'bytes_scanned':result['bytes_scanned'],'result':result['result']}
+            artifact.save(update_fields=['state','scanner_name','scanner_version','scan_details','updated_at'])
+            record_event(organization=version.dataset.organization,actor=None,event_type='artifact.scan.completed',target_type='artifact',target_id=artifact.pk,metadata={'status':new_state})
         return new_state
     except (ScannerUnavailable,OSError,ValueError) as exc:
-        artifact.state=Artifact.State.FAILED
-        artifact.scanner_name='ClamAV'
-        artifact.scan_details={'error_type':exc.__class__.__name__}
-        artifact.save(update_fields=['state','scanner_name','scan_details','updated_at'])
-        record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
+        with transaction.atomic():
+            artifact=Artifact.objects.select_for_update().get(pk=artifact.pk)
+            artifact.state=Artifact.State.FAILED
+            artifact.scanner_name='ClamAV'
+            artifact.scan_details={'error_type':exc.__class__.__name__}
+            artifact.save(update_fields=['state','scanner_name','scan_details','updated_at'])
+            record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
         return Artifact.State.FAILED
 
 def recover_stale_scans(stale_minutes=15):
