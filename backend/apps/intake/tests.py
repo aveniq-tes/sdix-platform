@@ -24,7 +24,10 @@ class IntakeTests(TestCase):
   self.assertEqual(response.data['state'],'quarantined')
   self.assertEqual(response.data['sha256'],hashlib.sha256(raw).hexdigest())
   artifact=Artifact.objects.get(pk=response.data['artifact_id'])
-  self.assertFalse(artifact.file.storage.url if hasattr(artifact.file.storage,'url') else False)
+  from django.core.exceptions import ValidationError
+  self.assertEqual(artifact.file.name.split('/')[-1].split('.')[0].isalnum(),True)
+  with self.assertRaises(ValueError): artifact.file.storage.url(artifact.file.name)
+  self.addCleanup(artifact.file.storage.delete,artifact.file.name)
  def test_rejects_unapproved_extension(self):
   file=SimpleUploadedFile('script.py',b'print(1)',content_type='text/plain')
   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
