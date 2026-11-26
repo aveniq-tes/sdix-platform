@@ -32,3 +32,7 @@ Dataset originals and published versions must not be silently overwritten. Corre
 ## Implementation approach
 
 Build a modular Django monolith first. Keep domain boundaries explicit and introduce services/workers only when measurable needs justify them. Avoid premature microservices and graph databases.
+
+
+## Policy enforcement
+A central Rights & Policy Enforcement Engine will decide access by subject, resource/version, action, purpose, and context. Tenant membership alone will not authorize high-impact use such as model training, redistribution, or publication. Policy defaults to deny, and grant lifecycle/evidence will be recorded separately from the decision result. AI agents cannot issue or approve rights grants.
