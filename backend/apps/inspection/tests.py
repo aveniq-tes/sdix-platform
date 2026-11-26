@@ -47,7 +47,7 @@ class InspectionAPITests(TestCase):
   self.assertIn('statistics.iqr_outliers',codes)
   self.assertNotIn('a@example.com',' '.join(f.description for f in findings))
  def test_json_records_are_profiled(self):
-  raw=b'{\\"records\\":[{\\"id\\":1,\\"email\\":\\"person@example.com\\"},{\\"id\\":2,\\"email\\":null}]}'
+  raw=bytes([123,34,114,101,99,111,114,100,115,34,58,91,123,34,105,100,34,58,49,44,34,101,109,97,105,108,34,58,34,112,101,114,115,111,110,64,101,120,97,109,112,108,101,46,99,111,109,34,125,44,123,34,105,100,34,58,50,44,34,101,109,97,105,108,34,58,110,117,108,108,125,93,125])
   artifact=self.upload(raw,'records.json');self.mark_clean(artifact)
   response=self.start_run()
   self.assertEqual(response.status_code,201)
