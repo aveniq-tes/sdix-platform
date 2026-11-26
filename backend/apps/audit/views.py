@@ -5,6 +5,7 @@ from .models import AuditEvent
 from .serializers import AuditEventSerializer
 
 class OrganizationAuditEventListView(generics.ListAPIView):
+    required_scopes = {'GET': ['audit.read']}
     serializer_class = AuditEventSerializer
     permission_classes = [permissions.IsAuthenticated]
     def get_queryset(self):
