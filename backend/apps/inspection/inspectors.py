@@ -91,9 +91,9 @@ def _profile(columns,rows,duplicate_rows,source_format):
             stats={'count':len(numbers),'min':min(numbers),'max':max(numbers),'mean':round(statistics.fmean(numbers),6),'median':round(statistics.median(numbers),6)}
             numeric_columns[str(column)]=stats
             q1=_quartile(numbers,0.25);q3=_quartile(numbers,0.75);iqr=q3-q1
-            if iqr>0:
+            if iqr>=0:
                 low=q1-1.5*iqr;high=q3+1.5*iqr
-                outliers=[(i+2 if source_format=='csv' else i+1,v) for i,v in enumerate(values) if (n:=_as_number(v)) is not None and (n<low or n>high)]
+                outliers=[(i+2 if source_format=='csv' else i+1,v) for i,v in enumerate(values) if (n:=_as_number(v)) is not None and ((n<low or n>high) if iqr>0 else (n<q1 or n>q3))]
                 if outliers:
                     findings.append(_finding('statistics.iqr_outliers','statistical','low','Potential numeric outliers',f'{len(outliers)} values fall outside the 1.5×IQR range. This is a statistical flag, not proof of error.','Review context and collection conditions before changing any values.',{'column':str(column),'column_index':column_index,'rows':[row for row,_ in outliers[:20]],'bounds':[round(low,6),round(high,6)]},0.7))
     summary={'format':source_format,'record_count':len(rows),'column_count':len(columns),'missing_value_count':missing_total,'duplicate_row_count':duplicate_rows,'schema':schema,'numeric_summary':numeric_columns,'sensitive_pattern_counts':pii_summary}
