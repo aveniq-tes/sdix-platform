@@ -52,7 +52,7 @@ class EvidenceItemSerializer(serializers.ModelSerializer):
             parsed=urlparse(uri)
             if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password: raise serializers.ValidationError({'source_uri':'Only HTTPS references without embedded credentials are accepted.'})
         checksum=data.get('checksum_sha256','')
-        if checksum and (len(checksum)!=64 or any(c not in '0123456789abcdefABCDEF' for c in checksum): raise serializers.ValidationError({'checksum_sha256':'Expected a 64-character SHA-256 hex digest.'})
+        if checksum and (len(checksum)!=64 or any(c not in '0123456789abcdefABCDEF' for c in checksum)): raise serializers.ValidationError({'checksum_sha256':'Expected a 64-character SHA-256 hex digest.'})
         metadata=data.get('metadata',{})
         if not isinstance(metadata,dict): raise serializers.ValidationError({'metadata':'Metadata must be a JSON object.'})
         if len(str(metadata))>4000 or len(metadata)>30: raise serializers.ValidationError({'metadata':'Metadata is limited to 4 KB and 30 keys.'})
