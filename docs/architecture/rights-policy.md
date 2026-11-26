@@ -42,3 +42,7 @@ Return allowed/denied, stable reason code, policy version, evaluation time, matc
 
 ## MVP boundary
 Implement policy service and grant/decision models first; integrate API endpoints for dataset download/train/publish only when those operations exist. Avoid pretending that a grant proves lawful rights or that the platform is a legal compliance certification service.
+
+
+## Implementation status
+The policy app currently implements grant creation, lifecycle history, a centralized default-deny evaluator, and a policy-check API. Sensitive action grants are exact action/purpose and version scoped. Grant approval requires evidence and a second owner/admin (the grantor cannot approve their own grant). Decisions are recorded. These endpoints are not yet wired into any download, training, publication, or exchange operation because those operations do not exist. Tests are authored, not run.
