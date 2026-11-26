@@ -2,6 +2,7 @@ import uuid
 from django.conf import settings
 from django.db import migrations,models
 import django.db.models.deletion
+import django.utils.timezone
 
 class Migration(migrations.Migration):
     initial=True
@@ -29,7 +30,7 @@ class Migration(migrations.Migration):
         ],options={'ordering':['-created_at']}),
         migrations.CreateModel(name='PolicyDecision',fields=[
             ('id',models.UUIDField(default=uuid.uuid4,editable=False,primary_key=True,serialize=False)),
-            ('action',models.CharField(max_length=32)),('purpose',models.CharField(max_length=32)),('allowed',models.BooleanField())),
+            ('action',models.CharField(max_length=32)),('purpose',models.CharField(max_length=32)),('allowed',models.BooleanField()),
             ('reason_code',models.CharField(max_length=64)),('policy_version',models.CharField(default='sdix-policy-0.1',max_length=32)),('correlation_id',models.CharField(blank=True,max_length=128)),('created_at',models.DateTimeField(auto_now_add=True)),
             ('dataset',models.ForeignKey(on_delete=django.db.models.deletion.PROTECT,related_name='policy_decisions',to='datasets.dataset')),
             ('dataset_version',models.ForeignKey(blank=True,null=True,on_delete=django.db.models.deletion.PROTECT,related_name='policy_decisions',to='datasets.datasetversion')),
