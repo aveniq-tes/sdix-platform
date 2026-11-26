@@ -15,4 +15,5 @@ urlpatterns = [
     path("api/v1/", include("apps.audit.urls")),
     path("api/v1/", include("apps.intake.urls")),
     path("api/v1/", include("apps.evidence.urls")),
+    path("api/v1/", include("apps.policy.urls")),
 ]
