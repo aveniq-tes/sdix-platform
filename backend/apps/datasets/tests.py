@@ -33,7 +33,7 @@ class TenantSecurityTests(TestCase):
   Membership.objects.create(organization=self.org_a,user=audit,role='auditor')
   self.client.force_authenticate(audit)
   r=self.client.post(f'/api/v1/organizations/{self.org_a.pk}/datasets/',{'name':'Denied'},format='json')
-  self.assertEqual(r.status_code,403
+  self.assertEqual(r.status_code,403)
 
 class RegistryAPITests(TestCase):
  def setUp(self):
