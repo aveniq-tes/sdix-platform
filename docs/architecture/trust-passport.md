@@ -28,3 +28,7 @@ Initial visibility is organisation-restricted only. Public or marketplace disclo
 - List snapshots for a version.
 - Retrieve a snapshot and verify its hash.
 - Future: approved public redacted snapshot and signed export.
+
+
+## Implementation status
+The first Passport snapshot service/API is implemented. Snapshots are organisation-restricted, immutable, revisioned per dataset version, and integrity-checked using canonical JSON SHA-256. They include version metadata, intake/scanner state, inspection summaries and findings, claims/evidence links, rights grant state, recent audit history, and explicit limitations. No public disclosure or composite score is enabled. Tests are authored but not run.
