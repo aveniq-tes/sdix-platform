@@ -25,7 +25,7 @@ Run states: queued, running, completed, failed, cancelled. Findings are immutabl
 
 ## Security
 - Only scanner-clean artifacts may be inspected.
-- Initial synchronous inspection limit: 20 MiB and 100,000 records; larger workloads require a worker.
+- Initial synchronous inspection limit: 20 MiB and 25,000 records; larger workloads require a worker.
 - Use safe standard-library parsing only; no code execution, macros, archive extraction, or unrestricted network.
 - Parser exceptions produce failed runs, not partial approval.
 - Findings and locators are tenant-scoped and disclosure-controlled.
