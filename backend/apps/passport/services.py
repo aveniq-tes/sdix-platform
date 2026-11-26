@@ -1,8 +1,10 @@
 import hashlib
 import json
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 from apps.audit.services import record_event
+from apps.datasets.models import DatasetVersion
 from apps.evidence.models import Claim
 from apps.policy.models import AccessGrant
 from apps.inspection.models import InspectionRun,Finding
@@ -55,9 +57,9 @@ def build_passport(version):
 
 @transaction.atomic
 def create_passport_snapshot(*,version,actor,request=None):
-    version=version.dataset.__class__.versions.model.objects.select_for_update().get(pk=version.pk)
+    version=DatasetVersion.objects.select_for_update().select_related('dataset','dataset__organization').get(pk=version.pk)
     content=build_passport(version)
-    revision=(PassportSnapshot.objects.filter(dataset_version=version).aggregate(maximum=__import__('django.db.models',fromlist=['Max']).Max('revision'))['maximum'] or 0)+1
+    revision=(PassportSnapshot.objects.filter(dataset_version=version).aggregate(maximum=Max('revision'))['maximum'] or 0)+1
     checksum=canonical_digest(content)
     snapshot=PassportSnapshot.objects.create(organization=version.dataset.organization,dataset_version=version,revision=revision,content=content,checksum_sha256=checksum,created_by=actor)
     record_event(organization=version.dataset.organization,actor=actor,event_type='passport.created',target_type='passport_snapshot',target_id=snapshot.pk,request=request,metadata={'status':'created'})
