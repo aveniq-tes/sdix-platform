@@ -50,6 +50,9 @@ class EvidenceAPITests(TestCase):
   self.assertEqual(response.status_code,403)
  def test_verified_assessment_requires_reviewer_and_is_immutable(self):
   claim=Claim.objects.create(organization=self.org,dataset=self.dataset,category='origin',statement='Origin assertion.',created_by=self.member)
+  evidence=EvidenceItem.objects.create(organization=self.org,dataset=self.dataset,kind='declaration',title='Source declaration',created_by=self.member)
+  from .models import ClaimEvidenceLink
+  ClaimEvidenceLink.objects.create(claim=claim,evidence=evidence,relation='supports',created_by=self.member)
   response=self.client.post(f'/api/v1/claims/{claim.pk}/assessments/',{'status':'verified','method':'human_review','rationale':'Evidence independently checked','confidence':'0.950'},format='json')
   self.assertEqual(response.status_code,201)
   assessment=ClaimAssessment.objects.get(pk=response.data['id'])
