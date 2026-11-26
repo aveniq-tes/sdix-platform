@@ -25,6 +25,11 @@ class ClamAVProtocolTests(SimpleTestCase):
         result=ClamAVScanner().scan_stream(io.BytesIO(b'virus'),100)
         self.assertEqual(result['result'],'infected')
     @patch('apps.intake.scanner.socket.create_connection')
+    def test_empty_scanner_response_is_fail_closed(self,connect):
+        fake=FakeSocket(b'');connect.return_value=fake
+        with self.assertRaises(ScannerUnavailable):
+            ClamAVScanner().scan_stream(io.BytesIO(b'x'),10)
+    @patch('apps.intake.scanner.socket.create_connection')
     def test_connection_failure_raises_unavailable(self,connect):
         connect.side_effect=OSError('offline')
         with self.assertRaises(ScannerUnavailable):
