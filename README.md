@@ -31,5 +31,10 @@ Python 3.12+ recommended. Create and activate a virtual environment, install dep
     python backend/manage.py test
     python backend/manage.py runserver
 
-Health endpoint: /health/. Evidence APIs: POST /api/v1/organizations/{organization_id}/claims/, POST /api/v1/claims/{claim_id}/evidence/, and POST /api/v1/claims/{claim_id}/assessments/. Claims/evidence are append-only; verified status requires a non-self human reviewer. Registry routes are documented in docs/architecture/tenant-and-registry.md. Policy grant and decision routes are documented in docs/architecture/rights-policy.md. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined; they are not scanned or downloadable.
+In another terminal, start ClamAV and scan quarantine:
+
+    docker compose up -d clamav
+    python backend/manage.py scan_quarantine --once
+
+Health endpoint: /health/. Evidence APIs: POST /api/v1/organizations/{organization_id}/claims/, POST /api/v1/claims/{claim_id}/evidence/, and POST /api/v1/claims/{claim_id}/assessments/. Claims/evidence are append-only; verified status requires a non-self human reviewer. Registry routes are documented in docs/architecture/tenant-and-registry.md. Policy grant and decision routes are documented in docs/architecture/rights-policy.md. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined until a ClamAV scan runs. No artifact download endpoint exists.
 SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
