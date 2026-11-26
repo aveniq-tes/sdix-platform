@@ -2,8 +2,8 @@
 
 ## Milestone 0 — Bootstrap
 - [x] Repository baseline, Django scaffold, health endpoint
-- [ ] Codespaces verification
 - [x] CI workflow authored
+- [ ] Codespaces verification
 - [ ] CI run verified
 
 ## Milestone 1 — Tenant and dataset registry
@@ -20,10 +20,19 @@
 - [ ] Security review
 
 ## Milestone 2 — Secure intake
-- [ ] Upload policy, quarantine, content detection
-- [ ] SHA-256 fingerprinting and duplicate detection
-- [ ] Malware scanner interface
-- [ ] Archive/parser resource protections
+- [x] Tenant-authenticated upload endpoint
+- [x] CSV/JSON/TXT allowlist and limited format validation
+- [x] Private quarantine storage with random object names
+- [x] Configurable byte limit and streamed SHA-256
+- [x] Artifact lifecycle model and state-transition guard
+- [x] ClamAV stream scanner adapter and quarantine worker
+- [x] Stale scan recovery and fail-closed handling
+- [x] Scanner and intake tests authored
+- [ ] Runtime verification
+- [ ] Live ClamAV integration verified
+- [ ] Duplicate detection
+- [ ] Sandboxed parsers/resource isolation
+- [ ] Production private object storage
 
 ## Milestone 3 — Evidence and audit
 - [x] Immutable claim/evidence records and claim-evidence links
