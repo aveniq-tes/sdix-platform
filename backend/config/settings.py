@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     "apps.datasets",
     "apps.audit",
     "apps.intake",
+    "apps.evidence",
 ]
 
 MIDDLEWARE = [
