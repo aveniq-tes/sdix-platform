@@ -2,7 +2,7 @@
 
 Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-**Current status:** tenant registry, audit trail, and basic private quarantine intake are committed remotely. They have not yet been runtime-verified; tests are authored but not yet executed.
+**Current status:** tenant registry, audit trail, quarantine intake, and evidence/claim review APIs are committed remotely. They have not yet been runtime-verified; tests are authored but not yet executed.
 
 ## Principles
 - Security/privacy by default; tenant boundaries enforced server-side.
@@ -19,6 +19,7 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/apps/datasets: dataset registry and versioning
 - backend/apps/audit: append-only audit records and tenant audit API
 - backend/apps/intake: private quarantine upload endpoint (CSV/JSON/TXT)
+- backend/apps/evidence: claim/evidence records and review assessment APIs
 - docs: architecture decisions and roadmap
 
 ## Development
