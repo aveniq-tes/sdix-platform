@@ -71,10 +71,10 @@ class PolicyEngineAPITests(TestCase):
   response=self.client.post(f'/api/v1/grants/{grant_id}/events/',{'event_type':'approved','reason':'Self approval'},format='json')
   self.assertEqual(response.status_code,400)
  def test_high_impact_grant_requires_evidence(self):
-  grant=AccessGrant.objects.create(organization=self.org,dataset=self.dataset,subject_organization=self.external_org,action='dataset.download',purpose='research_analysis',basis='Access permission',grantor=self.owner)
+  grant=AccessGrant.objects.create(organization=self.org,dataset=self.dataset,subject_organization=self.external_org,action='model.train',purpose='model_training',basis='Access permission',grantor=self.owner)
   self.client.force_authenticate(self.admin)
   response=self.client.post(f'/api/v1/grants/{grant.pk}/events/',{'event_type':'approved','reason':'Approval without evidence'},format='json')
-  self.assertEqual(response.status_code,201)
+  self.assertEqual(response.status_code,400)
  def test_baseline_member_role_check(self):
   self.client.force_authenticate(self.owner)
   result=self.policy('dataset.metadata.read','research_analysis')
