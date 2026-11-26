@@ -8,6 +8,7 @@ from .serializers import DatasetSerializer, DatasetVersionSerializer
 from apps.audit.services import record_event
 
 class OrganizationDatasetListCreateView(generics.ListCreateAPIView):
+    required_scopes = {'GET': ['datasets.read'], 'POST': ['datasets.write']}
     serializer_class = DatasetSerializer
     permission_classes = [permissions.IsAuthenticated]
     def organization_and_membership(self):
@@ -28,6 +29,7 @@ class OrganizationDatasetListCreateView(generics.ListCreateAPIView):
         record_event(organization=org,actor=self.request.user,event_type='dataset.created',target_type='dataset',target_id=obj.pk,request=self.request,metadata={'status':obj.status,'tag_count':len(obj.tags)})
 
 class DatasetDetailView(generics.RetrieveUpdateAPIView):
+    required_scopes = {'GET': ['datasets.read'], 'PATCH': ['datasets.write']}
     serializer_class = DatasetSerializer
     permission_classes = [permissions.IsAuthenticated]
     http_method_names = ['get','patch','head','options']
@@ -42,6 +44,7 @@ class DatasetDetailView(generics.RetrieveUpdateAPIView):
         record_event(organization=obj.organization,actor=self.request.user,event_type='dataset.updated',target_type='dataset',target_id=obj.pk,request=self.request,metadata={'changed_fields':list(serializer.validated_data.keys())})
 
 class DatasetVersionListCreateView(generics.ListCreateAPIView):
+    required_scopes = {'GET': ['datasets.read'], 'POST': ['datasets.write']}
     serializer_class = DatasetVersionSerializer
     permission_classes = [permissions.IsAuthenticated]
     def get_dataset_and_membership(self):
