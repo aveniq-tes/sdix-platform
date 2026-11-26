@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
             ('title',models.CharField(max_length=240)),('description',models.TextField(max_length=3000)),('recommendation',models.TextField(blank=True,max_length=2000)),
             ('locator',models.JSONField(blank=True,default=dict)),('confidence',models.DecimalField(blank=True,decimal_places=3,max_digits=4,null=True)),('created_at',models.DateTimeField(auto_now_add=True)),
             ('run',models.ForeignKey(on_delete=django.db.models.deletion.PROTECT,related_name='findings',to='inspection.inspectionrun')),
-        ],options={'ordering':['severity','created_at']}),
+        ],options={'ordering':['-created_at']}),
         migrations.CreateModel(name='FindingReview',fields=[
             ('id',models.UUIDField(default=uuid.uuid4,editable=False,primary_key=True,serialize=False)),
             ('status',models.CharField(choices=[('acknowledged','Acknowledged'),('resolved','Resolved'),('false_positive','False positive'),('open','Open')],max_length=16)),
