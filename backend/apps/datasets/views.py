@@ -11,7 +11,7 @@ from apps.audit.services import record_event
 class OrganizationDatasetListCreateView(generics.ListCreateAPIView):
     required_scopes = {'GET': ['datasets.read'], 'POST': ['datasets.write']}
     serializer_class = DatasetSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     def organization_and_membership(self):
         org = Organization.objects.filter(pk=self.kwargs['organization_id']).first()
         if org is None: raise NotFound('Organization not found.')
@@ -32,7 +32,7 @@ class OrganizationDatasetListCreateView(generics.ListCreateAPIView):
 class DatasetDetailView(generics.RetrieveUpdateAPIView):
     required_scopes = {'GET': ['datasets.read'], 'PATCH': ['datasets.write']}
     serializer_class = DatasetSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     http_method_names = ['get','patch','head','options']
     def get_queryset(self):
         return Dataset.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True).distinct()
@@ -47,7 +47,7 @@ class DatasetDetailView(generics.RetrieveUpdateAPIView):
 class DatasetVersionListCreateView(generics.ListCreateAPIView):
     required_scopes = {'GET': ['datasets.read'], 'POST': ['datasets.write']}
     serializer_class = DatasetVersionSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     def get_dataset_and_membership(self):
         ds = Dataset.objects.filter(pk=self.kwargs['dataset_id'],organization__memberships__user=self.request.user,organization__memberships__is_active=True).distinct().first()
         if ds is None: raise NotFound('Dataset not found.')
