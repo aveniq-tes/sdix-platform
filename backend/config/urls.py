@@ -19,5 +19,4 @@ urlpatterns = [
     path("api/v1/", include("apps.inspection.urls")),
     path("api/v1/", include("apps.passport.urls")),
     path("api/v1/", include("apps.authn.urls")),
-    path("api/v1/", include("apps.inspection.urls")),
 ]
