@@ -28,7 +28,7 @@ Grant fields: tenant, dataset, optional version scope, subject (user or organiza
 Grant and approval/revocation events are append-only. Effective state is derived from the lifecycle history. A grant cannot be made active solely by AI. Rights-holder/contract evidence is recorded but not legally adjudicated by the platform.
 
 ## Initial policy rules
-1. No active tenant membership: deny.
+1. Tenant membership is required for tenant-local baseline actions; external sensitive actions require a matching grant and the granted subject identity.
 2. Metadata read within a tenant: allow to active members, subject to later disclosure controls.
 3. Write operations: allow only appropriate membership roles.
 4. Auditor: read/review only; no dataset write or grant administration.
