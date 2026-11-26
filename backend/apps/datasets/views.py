@@ -33,6 +33,7 @@ class DatasetDetailView(generics.RetrieveUpdateAPIView):
     http_method_names = ['get','patch','head','options']
     def get_queryset(self):
         return Dataset.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True).distinct()
+    @transaction.atomic
     def perform_update(self, serializer):
         obj = self.get_object()
         member = Membership.objects.filter(organization=obj.organization,user=self.request.user,is_active=True).first()
