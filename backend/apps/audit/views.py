@@ -8,7 +8,7 @@ from .serializers import AuditEventSerializer
 class OrganizationAuditEventListView(generics.ListAPIView):
     required_scopes = {'GET': ['audit.read']}
     serializer_class = AuditEventSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     def get_queryset(self):
         org = Organization.objects.filter(pk=self.kwargs['organization_id']).first()
         if not org: raise NotFound('Organization not found.')
