@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 from apps.organizations.models import Membership, Organization
+from apps.audit.models import AuditEvent
 from .models import Dataset, DatasetVersion
 
 User = get_user_model()
@@ -47,12 +48,14 @@ class RegistryAPITests(TestCase):
   membership=Membership.objects.get(organization=org,user=self.user)
   self.assertEqual(membership.role,'owner')
   self.assertEqual(r.data['current_user_role'],'owner')
+  self.assertTrue(AuditEvent.objects.filter(organization=org,event_type='organization.created').exists())
  def test_member_can_create_dataset(self):
   org=Organization.objects.create(name='Lab',slug='lab')
   Membership.objects.create(organization=org,user=self.user,role='member')
   r=self.client.post(f'/api/v1/organizations/{org.pk}/datasets/',{'name':'Measurements','tags':['lab']},format='json')
   self.assertEqual(r.status_code,201)
   self.assertEqual(r.data['organization_id'],str(org.pk))
+  self.assertTrue(AuditEvent.objects.filter(organization=org,event_type='dataset.created').exists())
  def test_versions_are_sequential_and_immutable(self):
   org=Organization.objects.create(name='Lab',slug='lab')
   Membership.objects.create(organization=org,user=self.user,role='owner')
