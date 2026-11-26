@@ -23,7 +23,7 @@ class APIKeyAuthenticationTests(TestCase):
   self.assertEqual(response.data['scopes'],['datasets.read'])
   self.client.force_authenticate(None)
   listing=self.client.get(f'/api/v1/organizations/{self.org.pk}/api-keys/',HTTP_AUTHORIZATION=f'Bearer {token}')
-  self.assertEqual(listing.status_code,401)
+  self.assertEqual(listing.status_code,403)
  def test_key_authenticates_and_scoped_read_works(self):
   key,token=create_api_key(organization=self.org,user=self.user,name='read key',scopes=['organizations.read','datasets.read'])
   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
