@@ -30,6 +30,33 @@ class IntakeTests(TestCase):
   version=artifact.dataset_version
   self.assertEqual(version.checksum_sha256,response.data['sha256'])
   self.assertEqual(version.byte_size,len(raw))
+ def test_scan_worker_marks_clean_result(self):
+  raw=b'a,b\\n1,2\\n'
+  file=SimpleUploadedFile('clean.csv',raw)
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
+  artifact=Artifact.objects.get(pk=response.data['artifact_id'])
+  self.addCleanup(artifact.file.storage.delete,artifact.file.name)
+  from .management.commands.scan_quarantine import process_artifact
+  class FakeScanner:
+   def scan_stream(self,source,max_bytes): return {'result':'clean','response':'stream: OK','bytes_scanned':len(raw)}
+   def version(self): return 'ClamAV test build'
+  state=process_artifact(artifact.pk,FakeScanner())
+  artifact.refresh_from_db()
+  self.assertEqual(state,Artifact.State.CLEAN)
+  self.assertEqual(artifact.state,Artifact.State.CLEAN)
+ def test_scan_worker_rejects_infected_result(self):
+  file=SimpleUploadedFile('infected.txt',b'infected content')
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
+  artifact=Artifact.objects.get(pk=response.data['artifact_id'])
+  self.addCleanup(artifact.file.storage.delete,artifact.file.name)
+  from .management.commands.scan_quarantine import process_artifact
+  class FakeScanner:
+   def scan_stream(self,source,max_bytes): return {'result':'infected','response':'stream: test FOUND','bytes_scanned':15}
+   def version(self): return 'ClamAV test build'
+  state=process_artifact(artifact.pk,FakeScanner())
+  artifact.refresh_from_db()
+  self.assertEqual(state,Artifact.State.REJECTED)
+  self.assertEqual(artifact.state,Artifact.State.REJECTED)
  def test_json_upload_is_accepted_into_quarantine(self):
   file=SimpleUploadedFile('records.json',b'{"records":[{"x":1}]}',content_type='application/json')
   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
