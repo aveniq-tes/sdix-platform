@@ -4,6 +4,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from urllib.parse import urlparse
 from apps.organizations.models import Organization, Membership
 
 class Claim(models.Model):
@@ -37,7 +38,7 @@ class Claim(models.Model):
     def delete(self,*args,**kwargs): raise ValidationError('Claims are retained; use superseding claims instead.')
     @property
     def current_status(self):
-        latest=self.assessments.order_by('-created_at').first()
+        latest=self.assessments.order_by('-created_at','-id').first()
         return latest.status if latest else 'submitted'
 
 class EvidenceItem(models.Model):
@@ -71,6 +72,9 @@ class EvidenceItem(models.Model):
         if self.dataset and self.dataset.organization_id!=self.organization_id: raise ValidationError('Evidence dataset must belong to its organisation.')
         if self.dataset_version and (not self.dataset or self.dataset_version.dataset_id!=self.dataset_id): raise ValidationError('Evidence version must belong to its dataset.')
         if self.checksum_sha256 and (len(self.checksum_sha256)!=64 or any(c not in '0123456789abcdefABCDEF' for c in self.checksum_sha256)): raise ValidationError('Invalid SHA-256 checksum.')
+        if self.source_uri:
+            parsed=urlparse(self.source_uri)
+            if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password: raise ValidationError('Evidence references must use HTTPS without embedded credentials.')
         super().save(*args,**kwargs)
     def delete(self,*args,**kwargs): raise ValidationError('Evidence items are retained.')
 
