@@ -32,6 +32,7 @@ class InspectionRun(models.Model):
         if self._state.adding:
             if self.dataset_version.dataset.organization_id!=self.organization_id: raise ValidationError('Inspection run must be tenant-scoped to its dataset version.')
             if self.artifact.dataset_version_id!=self.dataset_version_id: raise ValidationError('Artifact must belong to the selected dataset version.')
+            if self.artifact.state!='clean': raise ValidationError('Only scanner-clean artifacts may be inspected.')
         else:
             old=type(self).objects.filter(pk=self.pk).first()
             if not old: raise ValidationError('Inspection run not found.')
