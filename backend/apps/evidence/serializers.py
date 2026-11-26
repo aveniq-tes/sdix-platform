@@ -37,8 +37,8 @@ class EvidenceItemSerializer(serializers.ModelSerializer):
         read_only_fields=['id','created_by','created_at']
     def validate(self,data):
         claim=self.context['claim']
-        dataset=data.get('dataset',claim.dataset)
-        version=data.get('dataset_version')
+        dataset=data.get('dataset') or claim.dataset
+        version=data.get('dataset_version') or claim.dataset_version
         if dataset and dataset.organization_id!=claim.organization_id: raise serializers.ValidationError({'dataset':'Dataset belongs to another organisation.'})
         if version and (not dataset or version.dataset_id!=dataset.pk): raise serializers.ValidationError({'dataset_version':'Version must belong to the selected dataset.'})
         if claim.dataset and dataset and dataset.pk!=claim.dataset_id: raise serializers.ValidationError({'dataset':'Evidence must match the claim dataset.'})
@@ -49,7 +49,10 @@ class EvidenceItemSerializer(serializers.ModelSerializer):
             if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password: raise serializers.ValidationError({'source_uri':'Only HTTPS references without embedded credentials are accepted.'})
         checksum=data.get('checksum_sha256','')
         if checksum and (len(checksum)!=64 or any(c not in '0123456789abcdefABCDEF' for c in checksum): raise serializers.ValidationError({'checksum_sha256':'Expected a 64-character SHA-256 hex digest.'})
-        if not isinstance(data.get('metadata',{}),dict): raise serializers.ValidationError({'metadata':'Metadata must be a JSON object.'})
+        metadata=data.get('metadata',{})
+        if not isinstance(metadata,dict): raise serializers.ValidationError({'metadata':'Metadata must be a JSON object.'})
+        if len(str(metadata))>4000 or len(metadata)>30: raise serializers.ValidationError({'metadata':'Metadata is limited to 4 KB and 30 keys.'})
+        data['dataset_version']=version
         data['dataset']=dataset
         return data
     def create(self,validated_data):
@@ -79,6 +82,16 @@ class ClaimAssessmentSerializer(serializers.ModelSerializer):
     def validate_confidence(self,value):
         if value is not None and (value<0 or value>1): raise serializers.ValidationError('Confidence must be between 0 and 1.')
         return value
+    def validate(self,data):
+        claim=self.context['claim']
+        status_value=data.get('status')
+        method=data.get('method')
+        reviewer=self.context['request'].user
+        if status_value==ClaimAssessment.Status.VERIFIED and method!=ClaimAssessment.Method.HUMAN:
+            raise serializers.ValidationError({'method':'Only a human review can verify a claim.'})
+        if status_value==ClaimAssessment.Status.VERIFIED and reviewer.pk==claim.created_by_id:
+            raise serializers.ValidationError({'status':'The claim declarant cannot verify their own claim.'})
+        return data
     def create(self,validated_data):
         validated_data['claim']=self.context['claim']
         validated_data['reviewer']=self.context['request'].user
