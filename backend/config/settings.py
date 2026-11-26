@@ -1,13 +1,25 @@
 from pathlib import Path
 import os
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+from dotenv import load_dotenv
 
-SECRET_KEY = os.getenv(
-    "DJANGO_SECRET_KEY",
-    "dev-only-insecure-key-change-before-deployment",
-)
+BASE_DIR = Path(__file__).resolve().parent.parent
+REPOSITORY_ROOT = BASE_DIR.parent
+
+# Load local environment configuration. Production environments should inject
+# variables through their platform's secret/environment management.
+load_dotenv(REPOSITORY_ROOT / ".env")
+
 DEBUG = os.getenv("DJANGO_DEBUG", "false").strip().lower() in {"1", "true", "yes"}
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "")
+
+if not SECRET_KEY:
+    if not DEBUG:
+        raise RuntimeError("DJANGO_SECRET_KEY must be configured when DEBUG is false.")
+    SECRET_KEY = "local-development-only-insecure-key"
+
+if not DEBUG and SECRET_KEY == "local-development-only-insecure-key":
+    raise RuntimeError("A secure DJANGO_SECRET_KEY is required for non-debug environments.")
 
 ALLOWED_HOSTS = [
     host.strip()
@@ -81,8 +93,6 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Safe baseline headers; production HTTPS settings will be environment-driven
-# in the deployment-hardening milestone.
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "same-origin"
