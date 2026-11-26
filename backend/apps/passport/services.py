@@ -43,7 +43,7 @@ def build_passport(version):
         counts={}
         for finding in findings:
             counts[finding.severity]=counts.get(finding.severity,0)+1
-        inspection={'run_id':str(latest_run.pk),'state':latest_run.state,'inspector':latest_run.inspector_name,'inspector_version':latest_run.inspector_version,'summary':latest_run.summary,'finding_counts':counts,'findings':[{'id':str(f.pk),'code':f.code,'category':f.category,'severity':f.severity,'title':f.title,'description':f.description,'recommendation':f.recommendation,'locator':f.locator} for f in findings[:100]]}
+        inspection={'run_id':str(latest_run.pk),'state':latest_run.state,'inspector':latest_run.inspector_name,'inspector_version':latest_run.inspector_version,'summary':latest_run.summary,'finding_counts':counts,'findings':[{'id':str(f.pk),'code':f.code,'category':f.category,'severity':f.severity,'title':f.title,'description':f.description,'recommendation':f.recommendation,'locator':f.locator,'review_status':f.reviews.order_by('-created_at').values_list('status',flat=True).first() or 'open'} for f in findings[:100]]}
     security={'artifact_state':artifact.state if artifact else 'not_uploaded','format':artifact.detected_format if artifact else None,'sha256':artifact.checksum_sha256 if artifact else version.checksum_sha256 or None,'size_bytes':artifact.byte_size if artifact else version.byte_size,'scanner':artifact.scanner_name if artifact else None,'scanner_version':artifact.scanner_version if artifact else None,'scan_result':artifact.scan_details.get('result') if artifact else None}
     related_targets=[('dataset',str(dataset.pk)),('dataset_version',str(version.pk))]
     related_targets.extend(('artifact',str(item.pk)) for item in version.artifacts.all())
