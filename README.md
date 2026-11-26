@@ -17,6 +17,8 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/config: Django project configuration
 - backend/apps/organizations: organisations and memberships
 - backend/apps/datasets: dataset registry and versioning
+- backend/apps/audit: append-only audit records and tenant audit API
+- backend/apps/intake: private quarantine upload endpoint (CSV/JSON/TXT)
 - docs: architecture decisions and roadmap
 
 ## Development
@@ -27,5 +29,5 @@ Python 3.12+ recommended. Create and activate a virtual environment, install dep
     python backend/manage.py test
     python backend/manage.py runserver
 
-Health endpoint: /health/. Registry routes are documented in docs/architecture/tenant-and-registry.md.
+Health endpoint: /health/. Registry routes are documented in docs/architecture/tenant-and-registry.md. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined; they are not scanned or downloadable.
 SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
