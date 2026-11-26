@@ -62,7 +62,7 @@ class Finding(models.Model):
     confidence=models.DecimalField(max_digits=4,decimal_places=3,null=True,blank=True)
     created_at=models.DateTimeField(auto_now_add=True)
     class Meta:
-        ordering=['severity','created_at']
+        ordering=['-created_at']
         indexes=[models.Index(fields=['run','severity'],name='finding_run_severity_idx')]
     def save(self,*args,**kwargs):
         if not self._state.adding: raise ValidationError('Inspector findings are immutable.')
