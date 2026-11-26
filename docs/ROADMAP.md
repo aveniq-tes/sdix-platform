@@ -13,6 +13,9 @@
 - [x] Sequential immutable version records (application layer)
 - [x] Schema/provenance declaration fields
 - [x] Initial automated tests authored
+- [x] API-key authentication and scope enforcement implementation
+- [x] API-key issue/revoke/expiry lifecycle
+- [x] API-key tests authored
 - [ ] Tests executed in Codespaces
 - [ ] Security review
 
