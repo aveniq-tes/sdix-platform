@@ -35,6 +35,8 @@ class AccessGrantSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'dataset':'Dataset is not owned by this organisation.'})
         if version and version.dataset_id != dataset.pk:
             raise serializers.ValidationError({'dataset_version':'Version must belong to the selected dataset.'})
+        if user and not user.is_active:
+            raise serializers.ValidationError({'subject_user':'Inactive users cannot receive grants.'})
         if bool(user) == bool(subject_org):
             raise serializers.ValidationError('Specify exactly one grantee: a user or organisation.')
         if subject_org and subject_org.pk == org.pk:
@@ -86,6 +88,7 @@ class PolicyCheckSerializer(serializers.Serializer):
         return data
 
 class PolicyDecisionSerializer(serializers.ModelSerializer):
+    matched_grant_id = serializers.UUIDField(read_only=True)
     class Meta:
         model = PolicyDecision
         fields = ['id','allowed','reason_code','policy_version','matched_grant_id','created_at']
