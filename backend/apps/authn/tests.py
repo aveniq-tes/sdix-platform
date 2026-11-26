@@ -14,6 +14,16 @@ class APIKeyAuthenticationTests(TestCase):
   Membership.objects.create(organization=self.org,user=self.user,role='owner')
   self.dataset=Dataset.objects.create(organization=self.org,name='Key dataset',created_by=self.user)
   self.client=APIClient()
+ def test_key_creation_endpoint_returns_secret_once(self):
+  self.client.force_authenticate(self.user)
+  response=self.client.post(f'/api/v1/organizations/{self.org.pk}/api-keys/',{'name':'integration key','scopes':['datasets.read']},format='json')
+  self.assertEqual(response.status_code,201)
+  self.assertIn('token',response.data)
+  token=response.data['token']
+  self.assertEqual(response.data['scopes'],['datasets.read'])
+  self.client.force_authenticate(None)
+  listing=self.client.get(f'/api/v1/organizations/{self.org.pk}/api-keys/',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(listing.status_code,401)
  def test_key_authenticates_and_scoped_read_works(self):
   key,token=create_api_key(organization=self.org,user=self.user,name='read key',scopes=['organizations.read','datasets.read'])
   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
