@@ -112,12 +112,15 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "same-origin"
 
+AUTHENTICATION_CLASSES = [
+    "rest_framework.authentication.SessionAuthentication",
+    "apps.authn.authentication.APIKeyAuthentication",
+]
+if DEBUG:
+    AUTHENTICATION_CLASSES.insert(1, "rest_framework.authentication.BasicAuthentication")
+
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.SessionAuthentication",
-        "rest_framework.authentication.BasicAuthentication",
-        "apps.authn.authentication.APIKeyAuthentication",
-    ],
+    "DEFAULT_AUTHENTICATION_CLASSES": AUTHENTICATION_CLASSES,
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
