@@ -1,3 +1,4 @@
+from apps.authn.permissions import APIKeyScopePermission
 from django.db import transaction
 from rest_framework import generics,permissions
 from rest_framework.exceptions import NotFound,PermissionDenied
@@ -24,7 +25,7 @@ def get_claim_for_user(request,claim_id):
 class OrganizationClaimListCreateView(generics.ListCreateAPIView):
     required_scopes = {'GET': ['claims.read'], 'POST': ['claims.write']}
     serializer_class=ClaimSerializer
-    permission_classes=[permissions.IsAuthenticated]
+    permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     def get_org_membership(self): return get_org_membership(self.request,self.kwargs['organization_id'])
     def get_queryset(self):
         org,_=self.get_org_membership()
@@ -41,7 +42,7 @@ class OrganizationClaimListCreateView(generics.ListCreateAPIView):
 class ClaimDetailView(generics.RetrieveAPIView):
     required_scopes = {'GET': ['claims.read']}
     serializer_class=ClaimSerializer
-    permission_classes=[permissions.IsAuthenticated]
+    permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     def get_queryset(self):
         return Claim.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True).select_related('dataset','dataset_version','created_by').distinct()
 
@@ -50,7 +51,7 @@ class ClaimEvidenceListCreateView(generics.ListCreateAPIView):
     serializer_class=ClaimEvidenceLinkSerializer
     def get_serializer_class(self):
         return EvidenceItemSerializer if self.request.method=='POST' else ClaimEvidenceLinkSerializer
-    permission_classes=[permissions.IsAuthenticated]
+    permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     def get_claim(self): return get_claim_for_user(self.request,self.kwargs['claim_id'])
     def get_queryset(self):
         claim=self.get_claim()
@@ -68,7 +69,7 @@ class ClaimEvidenceListCreateView(generics.ListCreateAPIView):
 class ClaimAssessmentListCreateView(generics.ListCreateAPIView):
     required_scopes = {'GET': ['claims.read'], 'POST': ['reviews.write']}
     serializer_class=ClaimAssessmentSerializer
-    permission_classes=[permissions.IsAuthenticated]
+    permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     def get_claim(self): return get_claim_for_user(self.request,self.kwargs['claim_id'])
     def get_queryset(self):
         claim=self.get_claim()
