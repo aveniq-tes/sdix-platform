@@ -38,3 +38,8 @@ Authentication is required. Tenant query filtering is server-side. Organization 
 
 ## Known gaps
 Production authentication, membership invitations/management, upload quarantine, scanning, audit log, policy engine, throttling, database immutability, and CI are not implemented yet.
+
+
+## Audit trail
+
+Core organisation, dataset, metadata update, and dataset-version creation actions write append-only AuditEvent records in the same transaction as the operation. Events record actor, tenant, event name, resource type/id, timestamp, optional sanitized request correlation identifier, and allow-listed metadata. The service deliberately does not store uploaded content, field values, or request bodies. Audit reads are available to organisation owners, admins, and auditors; ordinary members are denied. Model-level update/delete restrictions are in place, but privileged database access can still alter records until database-level controls and tamper-evident storage are added.
