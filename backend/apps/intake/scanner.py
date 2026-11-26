@@ -49,6 +49,8 @@ class ClamAVScanner:
                     response.append(part)
                     if b'\0' in part: break
                 result=b''.join(response).split(b'\0',1)[0].decode('utf-8','replace')
+                if not result:
+                    raise ScannerUnavailable('ClamAV closed the stream without a result.')
         except OSError as exc:
             raise ScannerUnavailable(f'ClamAV scan failed: {exc.__class__.__name__}') from exc
         finally:
