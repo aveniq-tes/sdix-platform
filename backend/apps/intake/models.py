@@ -28,7 +28,10 @@ class Artifact(models.Model):
         ordering = ['-created_at']
         indexes = [models.Index(fields=['state','created_at'], name='intake_state_created_idx')]
     def save(self, *args, **kwargs):
-        if not self._state.adding and self.state != self._original_state:
+        previous_state = None
+        if not self._state.adding:
+            previous_state = type(self).objects.filter(pk=self.pk).values_list('state', flat=True).first()
+        if previous_state is not None and self.state != previous_state:
             transitions = {
                 self.State.QUARANTINED: {self.State.SCANNING,self.State.REJECTED,self.State.FAILED},
                 self.State.SCANNING: {self.State.CLEAN,self.State.REJECTED,self.State.FAILED},
@@ -36,10 +39,9 @@ class Artifact(models.Model):
                 self.State.CLEAN: {self.State.REJECTED},
                 self.State.REJECTED: set(),
             }
-            if self.state not in transitions.get(self._original_state,set()):
+            if self.state not in transitions.get(previous_state,set()):
                 raise ValidationError('Invalid artifact state transition.')
         super().save(*args, **kwargs)
-        self._original_state = self.state
     def delete(self, *args, **kwargs):
         raise ValidationError('Artifacts are retained; deletion requires a governed retention workflow.')
     def __str__(self): return f'{self.detected_format} artifact {self.id} ({self.state})'
