@@ -55,6 +55,19 @@ class GrantEventSerializer(serializers.ModelSerializer):
         model = GrantEvent
         fields = ['id','event_type','reason','actor','created_at']
         read_only_fields = ['id','actor','created_at']
+    def validate(self,data):
+        grant=self.context['grant']
+        event_type=data.get('event_type')
+        actor=self.context['request'].user
+        current=grant.lifecycle_status
+        allowed={'pending':{'approved','rejected'},'active':{'revoked'},'scheduled':{'revoked'},'rejected':set(),'revoked':set(),'expired':set()}
+        if event_type not in allowed.get(current,set()):
+            raise serializers.ValidationError({'event_type':'Invalid grant lifecycle transition.'})
+        if event_type in {'approved','rejected'} and actor.pk==grant.grantor_id:
+            raise serializers.ValidationError({'event_type':'Grantors cannot approve or reject their own grants.'})
+        if event_type=='approved' and grant.action in {AccessGrant.Action.TRAIN,AccessGrant.Action.FINE_TUNE,AccessGrant.Action.REDISTRIBUTE,AccessGrant.Action.PUBLISH,AccessGrant.Action.EXTERNAL_SHARE} and not grant.evidence_item_id:
+            raise serializers.ValidationError({'event_type':'High-impact grants require evidence.'})
+        return data
     def create(self, validated_data):
         validated_data['grant'] = self.context['grant']
         validated_data['actor'] = self.context['request'].user
