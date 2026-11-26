@@ -21,6 +21,7 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/apps/intake: private quarantine upload endpoint (CSV/JSON/TXT)
 - backend/apps/evidence: claim/evidence records and review assessment APIs
 - backend/apps/policy: purpose-bound grants, approval/revocation, default-deny decisions
+- backend/apps/authn: hashed scoped API keys, issuance, expiry, revocation
 - docs: architecture decisions and roadmap
 
 ## Development
@@ -37,4 +38,4 @@ In another terminal, start ClamAV and scan quarantine:
     python backend/manage.py scan_quarantine --once
 
 Health endpoint: /health/. Evidence APIs: POST /api/v1/organizations/{organization_id}/claims/, POST /api/v1/claims/{claim_id}/evidence/, and POST /api/v1/claims/{claim_id}/assessments/. Claims/evidence are append-only; verified status requires a non-self human reviewer. Registry routes are documented in docs/architecture/tenant-and-registry.md. Policy grant and decision routes are documented in docs/architecture/rights-policy.md. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined until a ClamAV scan runs. No artifact download endpoint exists. Scanner tests mock the protocol; live ClamAV integration is not yet verified.
-SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
+Developer API keys are issued through POST /api/v1/organizations/{organization_id}/api-keys/ and returned once. Use Authorization: Bearer <token>. SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
