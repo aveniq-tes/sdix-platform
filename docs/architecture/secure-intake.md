@@ -52,3 +52,7 @@ Start with CSV, JSON, and UTF-8 plain text only. Archives, executable formats, o
 
 ## Explicit non-goals
 The first intake iteration does not guarantee malware-free content, validate scientific truth, establish rights, or permit download/training/redistribution. It only safely accepts a limited set of formats into quarantine for controlled processing.
+
+
+## Implementation status
+The current endpoint accepts CSV, JSON, and TXT into private local quarantine and records an immutable dataset version plus Artifact metadata. Intake success means only that the file passed the limited acceptance checks and was stored; no malware scan or content quality approval has occurred. No artifact download endpoint exists. Local storage is ephemeral/development-only; production object storage and scanner worker remain outstanding.
