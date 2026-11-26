@@ -60,7 +60,7 @@ def hash_upload(upload, max_bytes, detected_format):
         counted += len(chunk)
         if counted > max_bytes:
             raise ValidationError({'file':'File exceeds configured upload limit.'})
-        if b'\\x00' in chunk and detected_format in {'csv','text'}:
+        if b'\x00' in chunk and detected_format in {'csv','text'}:
             raise ValidationError({'file':'Null-byte content is not accepted for text formats.'})
         if decoder is not None:
             try:
