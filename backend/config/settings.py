@@ -97,7 +97,8 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-SDIX_PRIVATE_UPLOAD_ROOT = Path(os.getenv("SDIX_PRIVATE_UPLOAD_ROOT", REPOSITORY_ROOT / "private_uploads"))
+_private_upload_root = os.getenv("SDIX_PRIVATE_UPLOAD_ROOT", "").strip()
+SDIX_PRIVATE_UPLOAD_ROOT = Path(_private_upload_root) if _private_upload_root else REPOSITORY_ROOT / "private_uploads"
 SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
 DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
