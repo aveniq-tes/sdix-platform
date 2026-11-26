@@ -26,4 +26,4 @@ class Membership(models.Model):
     is_active = models.BooleanField(default=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['organization','user'], name='unique_org_user_membership')]
-        indexes = [models.Index(fields=['user','is_active']), models.Index(fields=['organization','is_active'])]
+        indexes = [models.Index(fields=['user','is_active'], name='organizations_user_active_idx'), models.Index(fields=['organization','is_active'], name='organizations_org_active_idx')]
