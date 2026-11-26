@@ -9,8 +9,9 @@ from apps.intake.models import Artifact
 from .models import Finding
 
 MAX_BYTES=20*1024*1024
-MAX_ROWS=100000
-MAX_COLUMNS=200
+MAX_ROWS=25000
+MAX_COLUMNS=100
+MAX_NUMERIC_COLUMNS=25
 MAX_FINDINGS=250
 EMAIL_RE=re.compile(r'(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b')
 PHONE_RE=re.compile(r'(?<!\w)\+?\d[\d\s().-]{7,}\d(?!\w)')
@@ -59,7 +60,7 @@ def _profile(columns,rows,duplicate_rows,source_format):
         if name in seen: duplicate_headers.append(name)
         seen.add(name)
     if duplicate_headers: findings.append(_finding('schema.duplicate_headers','schema','high','Duplicate column headers','Duplicate headers may cause ambiguous field mapping.','Rename duplicated headers.',{'columns':duplicate_headers[:30]}))
-    schema=[];missing_total=0;pii_summary={};numeric_columns={}
+    schema=[];missing_total=0;pii_summary={};numeric_columns={};numeric_profiled=0
     for column_index,column in enumerate(columns):
         values=[row[column_index] if column_index<len(row) else None for row in rows]
         missing=sum(value is None or str(value).strip()=='' for value in values)
@@ -87,7 +88,8 @@ def _profile(columns,rows,duplicate_rows,source_format):
         if phones:
             pii_summary['phone']=pii_summary.get('phone',0)+phones
             findings.append(_finding('privacy.phone_pattern','privacy','medium','Phone-like values detected',f'{phones} values match a phone pattern. Raw values are intentionally omitted.','Review privacy basis, access controls, and minimization.',{'column':str(column),'column_index':column_index,'first_row':first_phone_row}))
-        if numbers:
+        if numbers and numeric_profiled<MAX_NUMERIC_COLUMNS:
+            numeric_profiled+=1
             stats={'count':len(numbers),'min':min(numbers),'max':max(numbers),'mean':round(statistics.fmean(numbers),6),'median':round(statistics.median(numbers),6)}
             numeric_columns[str(column)]=stats
             q1=_quartile(numbers,0.25);q3=_quartile(numbers,0.75);iqr=q3-q1
