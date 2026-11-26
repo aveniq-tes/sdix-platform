@@ -7,7 +7,7 @@ Treat every upload, filename, claimed MIME type, archive, parser result, and use
 Start with CSV, JSON, and UTF-8 plain text only. Archives, executable formats, office documents, images, audio, video, and unknown formats are rejected until dedicated inspectors and isolation controls exist.
 
 ## Intake limits
-- Initial configurable per-file limit: 25 MiB.
+- Initial configurable per-file limit: 20 MiB (below the ClamAV stream limit default).
 - Request body limit and upload handler limit must be aligned.
 - Enforce byte count while reading, not only Content-Length.
 - No archive extraction in the intake service.
@@ -55,4 +55,4 @@ The first intake iteration does not guarantee malware-free content, validate sci
 
 
 ## Implementation status
-The current endpoint accepts CSV, JSON, and TXT into private local quarantine and records an immutable dataset version plus Artifact metadata. A server-side 25 MiB default limit is configurable. Validation is intentionally shallow: JSON is parsed within the size cap; CSV checks a UTF-8 sample and first row; TXT is UTF-8 checked. Intake success means only that the file passed the limited acceptance checks and was stored; no malware scan or content quality approval has occurred. No artifact download endpoint exists. Local storage is ephemeral/development-only; production object storage and scanner worker remain outstanding.
+The current endpoint accepts CSV, JSON, and TXT into private local quarantine and records an immutable dataset version plus Artifact metadata. A ClamAV stream-protocol adapter and management worker are implemented; scanner availability, protocol result, and scan outcome remain fail-closed. A default 20 MiB cap stays below ClamAV's common 25 MB stream limit. A server-side 25 MiB default limit is configurable. Validation is intentionally shallow: JSON is parsed within the size cap; CSV checks a UTF-8 sample and first row; TXT is UTF-8 checked. Intake success means only that the file passed the limited acceptance checks and was stored; no malware scan or content quality approval has occurred. No artifact download endpoint exists. Local storage is ephemeral/development-only; production object storage and scanner worker remain outstanding.
