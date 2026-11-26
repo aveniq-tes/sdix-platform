@@ -126,7 +126,7 @@ def inspect_artifact(artifact):
         elif isinstance(payload,dict) and isinstance(payload.get('data'),list): records=payload['data']
         else: raise InspectionError('json_records_not_found')
         if len(records)>MAX_ROWS: raise InspectionError('record_limit_exceeded')
-        if not records or not all(isinstance(item,dict) for item in records): raise InspectionError('json_records_must_be_objects')
+        if records and not all(isinstance(item,dict) for item in records): raise InspectionError('json_records_must_be_objects')
         columns=[]
         for item in records:
             for key in item:
