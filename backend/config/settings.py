@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "apps.intake",
     "apps.evidence",
     "apps.policy",
+    "apps.authn",
 ]
 
 MIDDLEWARE = [
@@ -112,6 +113,11 @@ X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "same-origin"
 
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+        "rest_framework.authentication.BasicAuthentication",
+        "apps.authn.authentication.APIKeyAuthentication",
+    ],
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
@@ -119,6 +125,7 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 25,
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
+        "apps.authn.permissions.APIKeyScopePermission",
     ],
 }
 
