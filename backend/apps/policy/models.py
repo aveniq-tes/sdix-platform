@@ -51,6 +51,7 @@ class AccessGrant(models.Model):
         if not self._state.adding: raise ValidationError('Grant scope is immutable; use grant lifecycle events.')
         if self.dataset.organization_id!=self.organization_id: raise ValidationError('Grant dataset must belong to its organisation.')
         if self.dataset_version and self.dataset_version.dataset_id!=self.dataset_id: raise ValidationError('Grant version must belong to its dataset.')
+        if self.subject_user_id and not self.subject_user.is_active: raise ValidationError('Inactive users cannot receive grants.')
         if self.subject_organization_id and self.subject_organization_id==self.organization_id: raise ValidationError('A tenant cannot grant itself rights through a subject-organisation grant.')
         if self.evidence_item_id and self.evidence_item.organization_id!=self.organization_id: raise ValidationError('Grant evidence must belong to the grant organisation.')
         if not Membership.objects.filter(organization=self.organization,user_id=self.grantor_id,is_active=True,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).exists(): raise ValidationError('Grantor must be an active owner or admin.')
