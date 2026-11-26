@@ -2,7 +2,7 @@
 
 Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-**Current status:** tenant/registry and audit implementation is committed remotely but is not yet runtime-verified. Tests are authored, not yet executed.
+**Current status:** tenant registry, audit trail, and basic private quarantine intake are committed remotely. They have not yet been runtime-verified; tests are authored but not yet executed.
 
 ## Principles
 - Security/privacy by default; tenant boundaries enforced server-side.
