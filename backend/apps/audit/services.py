@@ -1,0 +1,28 @@
+import re
+from .models import AuditEvent
+
+SAFE_METADATA_KEYS = {'version_number','tag_count','status','member_role','changed_fields'}
+
+def _safe_metadata(data):
+    safe = {}
+    for key, value in (data or {}).items():
+        if key not in SAFE_METADATA_KEYS:
+            continue
+        if key == 'changed_fields' and isinstance(value, (list, tuple)):
+            safe[key] = [str(item)[:64] for item in value[:20] if isinstance(item, str)]
+        elif isinstance(value, (str, int, float, bool)) or value is None:
+            safe[key] = str(value)[:120] if isinstance(value, str) else value
+    return safe
+
+def record_event(*, organization, actor, event_type, target_type, target_id, request=None, metadata=None):
+    raw_id = request.headers.get('X-Request-ID', '') if request else ''
+    correlation_id = re.sub(r'[^a-zA-Z0-9._:-]', '', raw_id)[:128]
+    return AuditEvent.objects.create(
+        organization=organization,
+        actor=actor if getattr(actor, 'is_authenticated', False) else None,
+        event_type=event_type,
+        target_type=target_type,
+        target_id=str(target_id)[:80],
+        correlation_id=correlation_id,
+        metadata=_safe_metadata(metadata),
+    )
