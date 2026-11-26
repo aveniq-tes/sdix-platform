@@ -41,3 +41,7 @@ Run states: queued, running, completed, failed, cancelled. Findings are immutabl
 
 ## Non-goals
 No automatic correction, no blanket trust score, no rights approval, no scientific truth certification, and no public release of raw findings.
+
+
+## Implementation status
+A synchronous MVP is implemented for scanner-clean CSV/JSON artifacts with a 20 MiB cap and 100,000-record limit. It reports schema/type profiles, missingness, duplicates, numeric summaries and IQR flags, and email/phone patterns without copying raw matched values into findings. Findings are immutable and reviews append-only. Runtime tests are authored but not executed. The synchronous endpoint is not suitable for large datasets; a background worker is required before increasing limits.
