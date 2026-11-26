@@ -130,6 +130,7 @@ class ClaimAssessment(models.Model):
         if self.status==self.Status.VERIFIED:
             if self.method!=self.Method.HUMAN: raise ValidationError('Automated assessments cannot verify claims.')
             if not self.reviewer_id or self.reviewer_id==self.claim.created_by_id: raise ValidationError('Claim declarants cannot verify their own claims.')
+            if not self.claim.evidence_links.exists(): raise ValidationError('Claims require linked evidence before verification.')
             reviewer_membership=Membership.objects.filter(organization=self.claim.organization,user_id=self.reviewer_id,is_active=True,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.AUDITOR]).exists()
             if not reviewer_membership: raise ValidationError('Verification requires an authorised organisation reviewer.')
         super().save(*args,**kwargs)
