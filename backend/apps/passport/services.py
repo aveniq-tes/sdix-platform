@@ -1,0 +1,64 @@
+import hashlib
+import json
+from django.db import transaction
+from django.utils import timezone
+from apps.audit.services import record_event
+from apps.evidence.models import Claim
+from apps.policy.models import AccessGrant
+from apps.inspection.models import InspectionRun,Finding
+from apps.intake.models import Artifact
+from .models import PassportSnapshot
+
+SCHEMA_VERSION='sdix-passport-0.1'
+
+def canonical_digest(content):
+    canonical=json.dumps(content,sort_keys=True,separators=(',',':'),ensure_ascii=False,default=str)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+def build_passport(version):
+    dataset=version.dataset
+    artifact=version.artifacts.order_by('-created_at').first()
+    latest_run=version.inspection_runs.order_by('-created_at').first()
+    claims=[]
+    for claim in Claim.objects.filter(dataset=dataset).select_related('created_by').prefetch_related('evidence_links__evidence','assessments'):
+        if claim.dataset_version_id and claim.dataset_version_id!=version.pk:
+            continue
+        claims.append({
+            'id':str(claim.pk),'category':claim.category,'statement':claim.statement,
+            'scope':'version' if claim.dataset_version_id else 'dataset',
+            'status':claim.current_status,'declared_by':claim.created_by.username,
+            'declared_at':claim.created_at.isoformat(),
+            'evidence':[{'id':str(link.evidence_id),'title':link.evidence.title,'kind':link.evidence.kind,'relation':link.relation,'source_uri':link.evidence.source_uri or None,'checksum':link.evidence.checksum_sha256 or None} for link in claim.evidence_links.all()],
+        })
+    grants=[]
+    for grant in AccessGrant.objects.filter(dataset=dataset).select_related('dataset_version').prefetch_related('events'):
+        if grant.dataset_version_id and grant.dataset_version_id!=version.pk:
+            continue
+        grants.append({'id':str(grant.pk),'action':grant.action,'purpose':grant.purpose,'scope':'version' if grant.dataset_version_id else 'dataset','status':grant.lifecycle_status,'starts_at':grant.starts_at.isoformat(),'expires_at':grant.expires_at.isoformat() if grant.expires_at else None,'evidence_id':str(grant.evidence_item_id) if grant.evidence_item_id else None})
+    inspection=None
+    if latest_run:
+        findings=latest_run.findings.all()
+        counts={}
+        for finding in findings:
+            counts[finding.severity]=counts.get(finding.severity,0)+1
+        inspection={'run_id':str(latest_run.pk),'state':latest_run.state,'inspector':latest_run.inspector_name,'inspector_version':latest_run.inspector_version,'summary':latest_run.summary,'finding_counts':counts,'findings':[{'id':str(f.pk),'code':f.code,'category':f.category,'severity':f.severity,'title':f.title,'description':f.description,'recommendation':f.recommendation,'locator':f.locator} for f in findings[:100]]}
+    security={'artifact_state':artifact.state if artifact else 'not_uploaded','format':artifact.detected_format if artifact else None,'sha256':artifact.checksum_sha256 if artifact else version.checksum_sha256 or None,'size_bytes':artifact.byte_size if artifact else version.byte_size,'scanner':artifact.scanner_name if artifact else None,'scanner_version':artifact.scanner_version if artifact else None,'scan_result':artifact.scan_details.get('result') if artifact else None}
+    history=list(dataset.organization.audit_events.filter(target_type__in=['dataset','dataset_version','artifact','claim','access_grant','inspection_run']).order_by('-created_at').values('event_type','target_type','target_id','created_at')[:20])
+    content={
+        'schema_version':SCHEMA_VERSION,'generated_at':timezone.now().isoformat(),'visibility':'organization',
+        'dataset':{'id':str(dataset.pk),'name':dataset.name,'description':dataset.description,'status':dataset.status,'tags':dataset.tags,'created_at':dataset.created_at.isoformat()},
+        'version':{'id':str(version.pk),'version_number':version.version_number,'label':version.label,'description':version.description,'checksum_sha256':version.checksum_sha256 or None,'byte_size':version.byte_size,'record_count':version.record_count,'schema_snapshot':version.schema_snapshot,'provenance_declaration':version.provenance_declaration,'created_at':version.created_at.isoformat()},
+        'security':security,'inspection':inspection,'claims':claims,'rights_grants':grants,'recent_history':[{'event':row['event_type'],'target_type':row['target_type'],'target_id':row['target_id'],'occurred_at':row['created_at'].isoformat()} for row in history],
+        'limitations':['A clean malware scan is not a guarantee of safety.','Inspection findings are signals, not proof of errors or scientific invalidity.','Claim verification is scoped to the claim and its evidence; it is not blanket dataset certification.','Rights grants are recorded by SDIX; the platform does not adjudicate legal ownership or lawful collection.','This snapshot has no composite trust score.'],
+    }
+    return content
+
+@transaction.atomic
+def create_passport_snapshot(*,version,actor,request=None):
+    version=version.dataset.__class__.versions.model.objects.select_for_update().get(pk=version.pk)
+    content=build_passport(version)
+    revision=(PassportSnapshot.objects.filter(dataset_version=version).aggregate(maximum=__import__('django.db.models',fromlist=['Max']).Max('revision'))['maximum'] or 0)+1
+    checksum=canonical_digest(content)
+    snapshot=PassportSnapshot.objects.create(organization=version.dataset.organization,dataset_version=version,revision=revision,content=content,checksum_sha256=checksum,created_by=actor)
+    record_event(organization=version.dataset.organization,actor=actor,event_type='passport.created',target_type='passport_snapshot',target_id=snapshot.pk,request=request,metadata={'status':'created'})
+    return snapshot
