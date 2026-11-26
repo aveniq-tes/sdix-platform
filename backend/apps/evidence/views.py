@@ -22,6 +22,7 @@ def get_claim_for_user(request,claim_id):
     return claim
 
 class OrganizationClaimListCreateView(generics.ListCreateAPIView):
+    required_scopes = {'GET': ['claims.read'], 'POST': ['claims.write']}
     serializer_class=ClaimSerializer
     permission_classes=[permissions.IsAuthenticated]
     def get_org_membership(self): return get_org_membership(self.request,self.kwargs['organization_id'])
@@ -38,12 +39,14 @@ class OrganizationClaimListCreateView(generics.ListCreateAPIView):
         record_event(organization=org,actor=self.request.user,event_type='claim.created',target_type='claim',target_id=claim.pk,request=self.request,metadata={'status':'submitted'})
 
 class ClaimDetailView(generics.RetrieveAPIView):
+    required_scopes = {'GET': ['claims.read']}
     serializer_class=ClaimSerializer
     permission_classes=[permissions.IsAuthenticated]
     def get_queryset(self):
         return Claim.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True).select_related('dataset','dataset_version','created_by').distinct()
 
 class ClaimEvidenceListCreateView(generics.ListCreateAPIView):
+    required_scopes = {'GET': ['claims.read'], 'POST': ['evidence.write']}
     serializer_class=ClaimEvidenceLinkSerializer
     def get_serializer_class(self):
         return EvidenceItemSerializer if self.request.method=='POST' else ClaimEvidenceLinkSerializer
@@ -63,6 +66,7 @@ class ClaimEvidenceListCreateView(generics.ListCreateAPIView):
         record_event(organization=claim.organization,actor=self.request.user,event_type='claim.evidence.added',target_type='evidence_item',target_id=evidence.pk,request=self.request,metadata={'status':'submitted'})
 
 class ClaimAssessmentListCreateView(generics.ListCreateAPIView):
+    required_scopes = {'GET': ['claims.read'], 'POST': ['reviews.write']}
     serializer_class=ClaimAssessmentSerializer
     permission_classes=[permissions.IsAuthenticated]
     def get_claim(self): return get_claim_for_user(self.request,self.kwargs['claim_id'])
