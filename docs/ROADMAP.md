@@ -59,9 +59,16 @@
 - [ ] Integrate PEP checks into all sensitive data operations
 
 ## Milestone 5 — Inspection engine
-- [ ] Coordinator/run lifecycle and inspector contract
-- [ ] Structured-data inspection, findings, evidence locators
-- [ ] Human review workflow
+- [x] Run lifecycle and tenant-scoped API
+- [x] Scanner-clean artifact requirement
+- [x] CSV/JSON structural and quality profiling
+- [x] Missingness, duplicates, type mix, numeric summaries/outliers
+- [x] Email/phone pattern findings with raw values redacted
+- [x] Finding locators and append-only review events
+- [x] Inspection tests authored
+- [ ] Runtime verification and resource/security review
+- [ ] Background worker for larger datasets
+- [ ] Additional formats and cross-field checks
 
 ## Milestone 6 — Agent governance
 - [ ] Task contracts, tool allow-list, execution limits
