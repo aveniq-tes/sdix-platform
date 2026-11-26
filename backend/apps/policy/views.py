@@ -1,0 +1,82 @@
+from django.db import transaction
+from rest_framework import generics, permissions
+from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.response import Response
+from apps.organizations.models import Membership, Organization
+from apps.datasets.models import Dataset
+from apps.audit.services import record_event
+from .models import AccessGrant, GrantEvent
+from .serializers import AccessGrantSerializer, GrantEventSerializer, PolicyCheckSerializer, PolicyDecisionSerializer
+from .services import evaluate_access
+
+PRIVILEGED = {Membership.Role.OWNER, Membership.Role.ADMIN, Membership.Role.AUDITOR}
+ADMIN = {Membership.Role.OWNER, Membership.Role.ADMIN}
+
+def get_org(request, organization_id):
+    org = Organization.objects.filter(pk=organization_id).first()
+    if not org:
+        raise NotFound('Organisation not found.')
+    member = Membership.objects.filter(organization=org,user=request.user,is_active=True).first()
+    if not member or member.role not in PRIVILEGED:
+        raise NotFound('Organisation not found.')
+    return org, member
+
+def get_grant(request, grant_id):
+    grant = AccessGrant.objects.filter(pk=grant_id,organization__memberships__user=request.user,organization__memberships__is_active=True).distinct().first()
+    if not grant:
+        raise NotFound('Grant not found.')
+    member = Membership.objects.filter(organization=grant.organization,user=request.user,is_active=True).first()
+    if not member or member.role not in PRIVILEGED:
+        raise NotFound('Grant not found.')
+    return grant, member
+
+class OrganizationGrantListCreateView(generics.ListCreateAPIView):
+    serializer_class = AccessGrantSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    def get_org(self):
+        return get_org(self.request,self.kwargs['organization_id'])
+    def get_queryset(self):
+        org,_ = self.get_org()
+        return AccessGrant.objects.filter(organization=org).select_related('dataset','dataset_version','grantor','evidence_item').prefetch_related('events')
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context['organization'] = self.get_org()[0]
+        return context
+    @transaction.atomic
+    def perform_create(self, serializer):
+        org,member = self.get_org()
+        if member.role not in ADMIN:
+            raise PermissionDenied('Only owners and admins may create grants.')
+        grant = serializer.save()
+        record_event(organization=org,actor=self.request.user,event_type='grant.created',target_type='access_grant',target_id=grant.pk,request=self.request,metadata={'status':'pending'})
+
+class GrantEventListCreateView(generics.ListCreateAPIView):
+    serializer_class = GrantEventSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    def get_grant(self):
+        return get_grant(self.request,self.kwargs['grant_id'])[0]
+    def get_queryset(self):
+        return GrantEvent.objects.filter(grant=self.get_grant()).select_related('actor')
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context['grant'] = self.get_grant()
+        return context
+    @transaction.atomic
+    def perform_create(self, serializer):
+        grant,member = get_grant(self.request,self.kwargs['grant_id'])
+        if member.role not in ADMIN:
+            raise PermissionDenied('Only owners and admins may change grant lifecycle.')
+        event = serializer.save()
+        record_event(organization=grant.organization,actor=self.request.user,event_type=f'grant.{event.event_type}',target_type='grant_event',target_id=event.pk,request=self.request,metadata={'status':event.event_type})
+
+class DatasetPolicyCheckView(generics.GenericAPIView):
+    serializer_class = PolicyCheckSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    def post(self, request, dataset_id):
+        dataset = Dataset.objects.filter(pk=dataset_id).select_related('organization').first()
+        if not dataset:
+            raise NotFound('Dataset not found.')
+        serializer = self.get_serializer(data=request.data,context={'dataset':dataset})
+        serializer.is_valid(raise_exception=True)
+        decision = evaluate_access(actor=request.user,dataset=dataset,action=serializer.validated_data['action'],purpose=serializer.validated_data['purpose'],dataset_version=serializer.validated_data.get('dataset_version'),request=request)
+        return Response(PolicyDecisionSerializer(decision).data)
