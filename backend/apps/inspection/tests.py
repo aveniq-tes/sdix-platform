@@ -46,6 +46,14 @@ class InspectionAPITests(TestCase):
   self.assertIn('quality.duplicate_rows',codes)
   self.assertIn('statistics.iqr_outliers',codes)
   self.assertNotIn('a@example.com',' '.join(f.description for f in findings))
+ def test_json_records_are_profiled(self):
+  raw=b'{\\"records\\":[{\\"id\\":1,\\"email\\":\\"person@example.com\\"},{\\"id\\":2,\\"email\\":null}]}'
+  artifact=self.upload(raw,'records.json');self.mark_clean(artifact)
+  response=self.start_run()
+  self.assertEqual(response.status_code,201)
+  self.assertEqual(response.data['summary']['format'],'json')
+  self.assertEqual(response.data['summary']['record_count'],2)
+  self.assertIn('privacy.email_pattern',set(Finding.objects.filter(run_id=response.data['id']).values_list('code',flat=True)))
  def test_quarantined_artifact_cannot_be_inspected(self):
   artifact=self.upload(b'a,b\n1,2\n')
   response=self.start_run()
