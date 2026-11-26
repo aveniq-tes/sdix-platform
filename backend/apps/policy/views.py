@@ -34,7 +34,7 @@ def get_grant(request, grant_id):
 class OrganizationGrantListCreateView(generics.ListCreateAPIView):
     required_scopes = {'GET': ['grants.read'], 'POST': ['grants.manage']}
     serializer_class = AccessGrantSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     def get_org(self):
         return get_org(self.request,self.kwargs['organization_id'])
     def get_queryset(self):
@@ -55,7 +55,7 @@ class OrganizationGrantListCreateView(generics.ListCreateAPIView):
 class GrantEventListCreateView(generics.ListCreateAPIView):
     required_scopes = {'GET': ['grants.read'], 'POST': ['grants.manage']}
     serializer_class = GrantEventSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     def get_grant(self):
         return get_grant(self.request,self.kwargs['grant_id'])[0]
     def get_queryset(self):
@@ -76,7 +76,7 @@ class GrantEventListCreateView(generics.ListCreateAPIView):
 class DatasetPolicyCheckView(generics.GenericAPIView):
     required_scopes = {'POST': ['policy.check']}
     serializer_class = PolicyCheckSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     def post(self, request, dataset_id):
         dataset = Dataset.objects.filter(pk=dataset_id).select_related('organization').first()
         if not dataset:
