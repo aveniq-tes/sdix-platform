@@ -1,7 +1,7 @@
 # SDIX API Authentication and Key Scopes v0.1
 
 ## Authentication methods
-The development API supports Django session authentication and HTTP Basic authentication. Scoped SDIX API keys are the developer integration credential. Production identity federation/OIDC remains future work.
+The development API supports Django session authentication and HTTP Basic authentication. Scoped SDIX API keys are the developer integration credential. Production identity federation/OIDC remains future work. HTTP Basic authentication is enabled only in development; production uses sessions and SDIX API keys.
 
 ## API key lifecycle
 - Issued by an active organisation owner/admin for their own user account.
