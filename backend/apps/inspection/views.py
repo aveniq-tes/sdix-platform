@@ -33,7 +33,6 @@ class InspectionRunListCreateView(generics.GenericAPIView):
         if not version: raise NotFound('Dataset version not found.')
         runs=InspectionRun.objects.filter(dataset_version=version).select_related('artifact','requested_by')
         return Response(InspectionRunSerializer(runs,many=True).data)
-    @transaction.atomic
     def post(self,request,dataset_id,version_id):
         dataset=get_dataset(request,dataset_id)
         membership=Membership.objects.filter(organization=dataset.organization,user=request.user,is_active=True).first()
@@ -42,8 +41,9 @@ class InspectionRunListCreateView(generics.GenericAPIView):
         if not version: raise NotFound('Dataset version not found.')
         artifact=version.artifacts.filter(state=Artifact.State.CLEAN).order_by('-created_at').first()
         if not artifact: raise PermissionDenied('A scanner-clean artifact is required before inspection.')
-        run=InspectionRun.objects.create(organization=dataset.organization,dataset_version=version,artifact=artifact,requested_by=request.user,config={'max_bytes':20*1024*1024,'max_records':100000})
-        record_event(organization=dataset.organization,actor=request.user,event_type='inspection.created',target_type='inspection_run',target_id=run.pk,request=request,metadata={'status':'queued'})
+        with transaction.atomic():
+            run=InspectionRun.objects.create(organization=dataset.organization,dataset_version=version,artifact=artifact,requested_by=request.user,config={'max_bytes':20*1024*1024,'max_records':100000})
+            record_event(organization=dataset.organization,actor=request.user,event_type='inspection.created',target_type='inspection_run',target_id=run.pk,request=request,metadata={'status':'queued'})
         run=execute_inspection(run)
         return Response(InspectionRunSerializer(run).data,status=status.HTTP_201_CREATED)
 
