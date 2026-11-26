@@ -76,8 +76,14 @@
 - [ ] Prompt-injection-resistant content handling
 
 ## Milestone 7 — Trust Passport
-- [ ] Claim/evidence relations and version lineage
-- [ ] Versioned snapshots and disclosure controls
+- [x] Immutable version-bound snapshot model
+- [x] Canonical JSON SHA-256 integrity digest
+- [x] Claims, evidence, rights, inspection, security, and audit summaries
+- [x] Organisation-restricted visibility only
+- [x] Snapshot API and tests authored
+- [ ] Runtime verification
+- [ ] Disclosure controls and approved public redaction workflow
+- [ ] Signature/export verification
 
 ## Milestone 8 — Data exchange
 - [ ] Discovery, rights-aware listing, request/approval, fulfillment
