@@ -5,6 +5,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 from apps.organizations.models import Membership, Organization
 from .models import Dataset, DatasetVersion
 from .serializers import DatasetSerializer, DatasetVersionSerializer
+from apps.audit.services import record_event
 
 class OrganizationDatasetListCreateView(generics.ListCreateAPIView):
     serializer_class = DatasetSerializer
@@ -20,9 +21,11 @@ class OrganizationDatasetListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         org, _ = self.organization_and_membership()
         return Dataset.objects.filter(organization=org).select_related('created_by','organization')
+    @transaction.atomic
     def perform_create(self, serializer):
         org, _ = self.organization_and_membership()
-        serializer.save(organization=org,created_by=self.request.user)
+        obj = serializer.save(organization=org,created_by=self.request.user)
+        record_event(organization=org,actor=self.request.user,event_type='dataset.created',target_type='dataset',target_id=obj.pk,request=self.request,metadata={'status':obj.status,'tag_count':len(obj.tags)})
 
 class DatasetDetailView(generics.RetrieveUpdateAPIView):
     serializer_class = DatasetSerializer
@@ -34,7 +37,8 @@ class DatasetDetailView(generics.RetrieveUpdateAPIView):
         obj = self.get_object()
         member = Membership.objects.filter(organization=obj.organization,user=self.request.user,is_active=True).first()
         if not member or member.role == Membership.Role.AUDITOR: raise PermissionDenied('Read-only membership.')
-        serializer.save()
+        obj = serializer.save()
+        record_event(organization=obj.organization,actor=self.request.user,event_type='dataset.updated',target_type='dataset',target_id=obj.pk,request=self.request,metadata={'changed_fields':list(serializer.validated_data.keys())})
 
 class DatasetVersionListCreateView(generics.ListCreateAPIView):
     serializer_class = DatasetVersionSerializer
@@ -54,4 +58,5 @@ class DatasetVersionListCreateView(generics.ListCreateAPIView):
         # Lock the parent dataset in PostgreSQL to serialize version allocation.
         ds = Dataset.objects.select_for_update().get(pk=ds.pk)
         latest = ds.versions.aggregate(max_number=Max('version_number'))['max_number'] or 0
-        serializer.save(dataset=ds,created_by=self.request.user,version_number=latest+1)
+        version = serializer.save(dataset=ds,created_by=self.request.user,version_number=latest+1)
+        record_event(organization=ds.organization,actor=self.request.user,event_type='dataset.version.created',target_type='dataset_version',target_id=version.pk,request=self.request,metadata={'version_number':version.version_number})
