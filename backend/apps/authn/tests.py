@@ -29,6 +29,10 @@ class APIKeyAuthenticationTests(TestCase):
   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
   self.assertEqual(response.status_code,200)
   self.assertEqual(key.secret_hash,APIKey.hash_secret(token.split('.',1)[1]))
+ def test_api_key_without_audit_scope_cannot_read_audit_events(self):
+  key,token=create_api_key(organization=self.org,user=self.user,name='dataset-only',scopes=['datasets.read'])
+  response=self.client.get(f'/api/v1/organizations/{self.org.pk}/audit-events/',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(response.status_code,403)
  def test_read_scope_cannot_write_dataset(self):
   key,token=create_api_key(organization=self.org,user=self.user,name='read only',scopes=['datasets.read'])
   response=self.client.post(f'/api/v1/organizations/{self.org.pk}/datasets/',{'name':'Unauthorized'},format='json',HTTP_AUTHORIZATION=f'Bearer {token}')
