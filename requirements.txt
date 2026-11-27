@@ -1,1 +1,4 @@
-Django==5.2.8\ndjangorestframework==3.16.1\npython-dotenv==1.1.1\nopenlineage-python==1.55.0\n
+Django==5.2.8
+djangorestframework==3.16.1
+python-dotenv==1.1.1
+openlineage-python==1.55.0

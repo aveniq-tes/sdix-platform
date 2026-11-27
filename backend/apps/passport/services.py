@@ -8,7 +8,9 @@ from apps.datasets.models import DatasetVersion
 from apps.evidence.models import Claim
 from apps.policy.models import AccessGrant
 from apps.inspection.models import InspectionRun,Finding
-from apps.intake.models import Artifact\nfrom apps.readiness.models import ReadinessAssessment\nfrom apps.lineage.models import LineageDatasetNode
+from apps.intake.models import Artifact
+from apps.readiness.models import ReadinessAssessment
+from apps.lineage.models import LineageDatasetNode
 from .models import PassportSnapshot
 
 SCHEMA_VERSION='sdix-passport-0.1'
