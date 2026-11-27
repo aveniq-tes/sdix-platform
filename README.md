@@ -25,6 +25,7 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/apps/authn: hashed scoped API keys, issuance, expiry, revocation
 - backend/apps/inspection: bounded CSV/JSON inspection, findings and review API
 - backend/apps/passport: versioned evidence-backed Trust Passport snapshots
+- backend/apps/readiness: deterministic purpose-specific readiness assessment snapshots
 - docs: architecture decisions, competitive research, and roadmap
 
 ## Development
@@ -33,7 +34,7 @@ Python 3.12+ recommended. Create and activate a virtual environment, install dep
     python backend/manage.py check
     python backend/manage.py makemigrations --check --dry-run
     python backend/manage.py migrate
-    python backend/manage.py test apps.audit.tests apps.authn.tests apps.datasets.tests apps.evidence.tests apps.inspection.tests apps.intake.tests apps.passport.tests apps.policy.tests -v 2
+    python backend/manage.py test apps.audit.tests apps.authn.tests apps.datasets.tests apps.evidence.tests apps.inspection.tests apps.intake.tests apps.passport.tests apps.policy.tests apps.readiness.tests -v 2
     python backend/manage.py runserver 0.0.0.0:8000
 
 In another terminal, start ClamAV and scan quarantine:

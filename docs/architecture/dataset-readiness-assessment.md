@@ -1,6 +1,6 @@
 # Dataset Readiness Assessment — Architecture Proposal v0.1
 
-**Status:** Proposed architecture; not implemented.
+**Status:** Initial implementation committed; CI verification pending.
 **Date:** 27 November 2026
 
 ## 1. Purpose

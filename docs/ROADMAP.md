@@ -72,11 +72,11 @@
 - [ ] Runtime verification and resource/security review
 
 ## Milestone 6 — Dataset readiness assessment
-- [ ] Purpose-specific, version-bound assessment profiles
-- [ ] Join scan state, inspection findings, evidence-backed claims, and rights simulation
-- [ ] Distinguish eligible, conditional, human-review, blocked, and insufficient-evidence outcomes
-- [ ] Immutable, checksummed assessment snapshots
-- [ ] Tenant-scoped API and regression tests
+- [x] Purpose-specific, version-bound assessment profiles
+- [x] Join scan state, inspection findings, evidence-backed claims, and rights simulation
+- [x] Distinguish eligible, conditional, human-review, blocked, and insufficient-evidence outcomes
+- [x] Immutable, checksummed assessment snapshots
+- [x] Tenant-scoped API and regression tests
 
 ## Milestone 7 — Agent governance
 - [ ] Task contracts, tool allow-list, execution limits

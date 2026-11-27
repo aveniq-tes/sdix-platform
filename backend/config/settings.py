@@ -44,6 +44,7 @@ INSTALLED_APPS = [
     "apps.inspection",
     "apps.passport",
     "apps.authn",
+    "apps.readiness",
 ]
 
 MIDDLEWARE = [
