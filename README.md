@@ -2,7 +2,7 @@
 
 Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, and Trust Passport foundations are committed remotely. Architecture for bounded AI agents is documented. Tests are authored but not yet executed; live scanner and runtime behavior are unverified.
+**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, and an administrator-only policy simulator are committed. Tests run successfully in GitHub Actions on 27 November 2026; local Codespaces verification and live scanner integration remain outstanding.
 
 ## Principles
 - Security/privacy by default; tenant boundaries enforced server-side.
@@ -12,6 +12,7 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - Data access is not blanket permission for every purpose.
 - AI agents use scoped tools, never unrestricted shell or file access.
 - Distinguish findings, inference, confidence, verified causes, and uncertainty.
+- Policy simulations are previews, not authorizations; re-check at execution time.
 
 ## Layout
 - backend/config: Django project configuration
@@ -20,19 +21,20 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/apps/audit: append-only audit records and tenant audit API
 - backend/apps/intake: private quarantine upload endpoint (CSV/JSON/TXT)
 - backend/apps/evidence: claim/evidence records and review assessment APIs
-- backend/apps/policy: purpose-bound grants, approval/revocation, default-deny decisions
+- backend/apps/policy: purpose-bound grants, approval/revocation, decisions, and dry-run simulation
 - backend/apps/authn: hashed scoped API keys, issuance, expiry, revocation
 - backend/apps/inspection: bounded CSV/JSON inspection, findings and review API
 - backend/apps/passport: versioned evidence-backed Trust Passport snapshots
-- docs: architecture decisions and roadmap
+- docs: architecture decisions, competitive research, and roadmap
 
 ## Development
 Python 3.12+ recommended. Create and activate a virtual environment, install dependencies, copy .env.example to .env, then run:
 
     python backend/manage.py check
+    python backend/manage.py makemigrations --check --dry-run
     python backend/manage.py migrate
-    python backend/manage.py test
-    python backend/manage.py runserver
+    python backend/manage.py test -v 2
+    python backend/manage.py runserver 0.0.0.0:8000
 
 In another terminal, start ClamAV and scan quarantine:
 
@@ -40,4 +42,7 @@ In another terminal, start ClamAV and scan quarantine:
     python backend/manage.py scan_quarantine --once
 
 Health endpoint: /health/. Evidence APIs: POST /api/v1/organizations/{organization_id}/claims/, POST /api/v1/claims/{claim_id}/evidence/, and POST /api/v1/claims/{claim_id}/assessments/. Claims/evidence are append-only; verified status requires a non-self human reviewer. Registry routes are documented in docs/architecture/tenant-and-registry.md. Policy grant and decision routes are documented in docs/architecture/rights-policy.md. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined until a ClamAV scan runs. No artifact download endpoint exists. Scanner tests mock the protocol; live ClamAV integration is not yet verified. Inspection runs are synchronous and limited to 20 MiB / 25,000 records. Passport snapshots are organisation-only.
+
+Policy check: POST /api/v1/datasets/{dataset_id}/policy-checks/. Administrator policy simulation: POST /api/v1/datasets/{dataset_id}/policy-simulations/ with subject_user, action, purpose, and optional dataset_version. Simulation is audit-logged but does not create a PolicyDecision or grant access. Only owners/admins can simulate; API keys require policy.simulate.
+
 Developer API keys are issued through POST /api/v1/organizations/{organization_id}/api-keys/ and returned once. Use Authorization: Bearer <token>. SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
