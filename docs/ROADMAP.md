@@ -55,6 +55,8 @@
 - [x] Administrator-only dry-run policy simulation with candidate-grant diagnostics
 - [x] Policy simulation audit event and API-key scope
 - [x] Regression test for older matching grants beyond the 100-item diagnostic window
+- [x] Policy-change simulator: proposed grant and simulated revoke, before/after matrix, impact counts, immutable snapshot and audit event
+- [x] Policy-change simulation regression tests (85 total CI tests passed)
 - [x] Explicit CI test-module discovery and zero-tests guard
 - [x] 52 automated tests passed in GitHub Actions (2026-11-27)
 - [ ] Integrate PEP checks into all sensitive data operations

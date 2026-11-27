@@ -1,14 +1,16 @@
 from django.utils import timezone
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 from apps.datasets.models import Dataset,DatasetVersion
 from apps.evidence.models import EvidenceItem
 from .models import AccessGrant,PolicyChangeSimulation
+User=get_user_model()
 class PolicyChangeRequestSerializer(serializers.Serializer):
  operation=serializers.ChoiceField(choices=PolicyChangeSimulation.Operation.choices)
  dataset=serializers.PrimaryKeyRelatedField(queryset=Dataset.objects.all())
  dataset_version=serializers.PrimaryKeyRelatedField(queryset=DatasetVersion.objects.all(),required=False,allow_null=True)
  target_grant=serializers.PrimaryKeyRelatedField(queryset=AccessGrant.objects.all(),required=False)
- subject_user=serializers.PrimaryKeyRelatedField(queryset=__import__("django.contrib.auth",fromlist=["get_user_model"]).get_user_model().objects.filter(is_active=True),required=False)
+ subject_user=serializers.PrimaryKeyRelatedField(queryset=User.objects.filter(is_active=True),required=False)
  action=serializers.ChoiceField(choices=AccessGrant.Action.choices,required=False)
  purpose=serializers.ChoiceField(choices=AccessGrant.Purpose.choices,required=False)
  evidence_item=serializers.PrimaryKeyRelatedField(queryset=EvidenceItem.objects.all(),required=False)

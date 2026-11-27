@@ -72,3 +72,10 @@ Implement policy service and grant/decision models first; integrate PEP checks i
 
 ## Implementation status
 The policy app implements grant creation, lifecycle history, a central default-deny evaluator, persistent authorization decisions, and an administrator-only dry-run simulator. The simulator explains purpose, subject, version, and lifecycle mismatches without creating authorization decision records. Real sensitive operations are not yet integrated because download, training, publication, and exchange operations do not exist. Tests are authored and must pass in CI and Codespaces before this milestone is considered verified.
+
+
+## Policy-change preflight simulator
+
+POST /api/v1/organizations/{organization_id}/policy-change-simulations/ supports operation=grant and operation=revoke. It computes the current access result and proposed result for bounded subject/version combinations. It does not create grants, approve/revoke grant lifecycle events, or persist PolicyDecision records. Results are immutable, checksummed snapshots and audit logged. API-key scopes: policy.change.simulate and policy.change.read. Owners/admins only.
+
+A proposed grant requires an active user subject, action, purpose and evidence reference. It is simulated as if created and approved/active; the result explicitly says it is hypothetical. A revoke requires an active or scheduled grant. Organization-subject revocation may evaluate active members (maximum 100); dataset versions are limited to 50 and total matrix rows to 1,000. Truncation is reported. Protected operations must still re-check policy at execution.
