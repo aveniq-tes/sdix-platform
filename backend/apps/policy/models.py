@@ -181,3 +181,37 @@ class PolicyDecision(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Policy decisions are append-only.")
+
+
+class PolicyChangeSimulation(models.Model):
+ class Operation(models.TextChoices):
+  GRANT="grant","Proposed grant"
+  REVOKE="revoke","Simulated revoke"
+ id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
+ organization=models.ForeignKey(Organization,on_delete=models.PROTECT,related_name="policy_change_simulations")
+ dataset=models.ForeignKey("datasets.Dataset",on_delete=models.PROTECT,related_name="policy_change_simulations")
+ dataset_version=models.ForeignKey("datasets.DatasetVersion",on_delete=models.PROTECT,null=True,blank=True,related_name="policy_change_simulations")
+ requested_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name="sdix_policy_change_simulations")
+ subject_user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,null=True,blank=True,related_name="sdix_policy_change_subject")
+ operation=models.CharField(max_length=12,choices=Operation.choices)
+ target_grant=models.ForeignKey(AccessGrant,on_delete=models.PROTECT,null=True,blank=True,related_name="change_simulations")
+ action=models.CharField(max_length=32)
+ purpose=models.CharField(max_length=32)
+ proposed_grant=models.JSONField(default=dict,blank=True)
+ snapshot=models.JSONField()
+ checksum_sha256=models.CharField(max_length=64)
+ created_at=models.DateTimeField(auto_now_add=True)
+ class Meta:
+  ordering=["-created_at"]
+  indexes=[models.Index(fields=["organization","created_at"],name="policychange_org_created_idx")]
+ def save(self,*args,**kwargs):
+  if not self._state.adding:raise ValidationError("Policy change simulations are immutable snapshots.")
+  if self.dataset.organization_id!=self.organization_id:raise ValidationError("Dataset must belong to simulation organisation.")
+  if self.dataset_version_id and self.dataset_version.dataset_id!=self.dataset_id:raise ValidationError("Version must belong to selected dataset.")
+  if self.target_grant_id and (self.target_grant.organization_id!=self.organization_id or self.target_grant.dataset_id!=self.dataset_id):raise ValidationError("Target grant must belong to selected organisation and dataset.")
+  canonical=json.dumps(self.snapshot,sort_keys=True,separators=(",",":"),ensure_ascii=False,default=str)
+  digest=hashlib.sha256(canonical.encode()).hexdigest()
+  if self.checksum_sha256 and self.checksum_sha256!=digest:raise ValidationError("Snapshot checksum mismatch.")
+  self.checksum_sha256=digest
+  super().save(*args,**kwargs)
+ def delete(self,*args,**kwargs):raise ValidationError("Policy change simulations are retained.")
