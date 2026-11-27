@@ -27,4 +27,10 @@ jobs:
       - name: Apply migrations
         run: python backend/manage.py migrate --noinput
       - name: Run tests
-        run: python backend/manage.py test -v 2
+        run: |
+          set -o pipefail
+          python backend/manage.py test -v 2 | tee /tmp/sdix-test-output.log
+          if ! grep -Eq 'Ran [1-9][0-9]* tests?' /tmp/sdix-test-output.log; then
+            echo '::error::Django reported no executed tests.'
+            exit 1
+          fi
