@@ -6,7 +6,7 @@ from apps.datasets.models import Dataset,DatasetVersion
 from apps.intake.models import Artifact
 from apps.inspection.models import InspectionRun,Finding
 from apps.evidence.models import Claim,ClaimAssessment,EvidenceItem,ClaimEvidenceLink
-from apps.policy.models import AccessGrant
+from apps.policy.models import AccessGrant,GrantEvent
 from .models import ReadinessAssessment
 from .profiles import PROFILES
 from .services import assess_dataset_readiness
