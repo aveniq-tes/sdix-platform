@@ -1,6 +1,6 @@
 # OpenLineage Interoperability — SDIX Adapter v0.1
 
-**Status:** Implemented core receiver; GitHub Actions verification pending.
+**Status:** Core receiver verified by GitHub Actions (77 tests passed, 27 November 2026). Official-client live integration remains outstanding.
 **Date:** 27 November 2026
 
 ## Design goal

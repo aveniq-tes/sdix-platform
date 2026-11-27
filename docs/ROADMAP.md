@@ -86,6 +86,7 @@
 - [x] Facet value redaction (names and hashes only)
 - [x] Owner/admin external-to-SDIX dataset mapping with append-only history
 - [x] Tenant-scoped lineage query API and regression tests
+- [x] CI: 77 tests passed (27 Nov 2026)
 - [ ] Integration test using the official Python client against a live endpoint
 - [ ] Automated mapping suggestions and lineage coverage report
 
