@@ -23,7 +23,7 @@ class PassportTests(TestCase):
   self.assertEqual(response.status_code,201)
   content=response.data['content']
   self.assertEqual(content['dataset']['name'],'Passport dataset')
-  self.assertIn('limitations',content)
+  self.assertIn('limitations',content)\n  self.assertIn('readiness_assessments',content)\n  self.assertIn('lineage',content)\n  self.assertIn('mapped_external_datasets',content['lineage'])
   canonical=json.dumps(content,sort_keys=True,separators=(',',':'),ensure_ascii=False,default=str)
   self.assertEqual(response.data['checksum_sha256'],hashlib.sha256(canonical.encode()).hexdigest())
  def test_snapshots_are_versioned_and_immutable(self):

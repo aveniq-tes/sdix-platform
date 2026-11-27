@@ -8,7 +8,7 @@ from apps.datasets.models import DatasetVersion
 from apps.evidence.models import Claim
 from apps.policy.models import AccessGrant
 from apps.inspection.models import InspectionRun,Finding
-from apps.intake.models import Artifact
+from apps.intake.models import Artifact\nfrom apps.readiness.models import ReadinessAssessment\nfrom apps.lineage.models import LineageDatasetNode
 from .models import PassportSnapshot
 
 SCHEMA_VERSION='sdix-passport-0.1'
@@ -54,12 +54,20 @@ def build_passport(version):
     for target_type,target_id in related_targets:
         target_filter|=Q(target_type=target_type,target_id=target_id)
     history=list(dataset.organization.audit_events.filter(target_filter).order_by('-created_at').values('event_type','target_type','target_id','created_at')[:20])
+    readiness_records=[]
+    for assessment in ReadinessAssessment.objects.filter(dataset_version=version).order_by('-created_at')[:25]:
+        readiness_records.append({'id':str(assessment.pk),'purpose':assessment.purpose,'action':assessment.action,'outcome':assessment.outcome,'profile_version':assessment.profile_version,'engine_version':assessment.engine_version,'checksum_sha256':assessment.checksum_sha256,'created_at':assessment.created_at.isoformat(),'requester':assessment.requested_by.username,'subject_user_id':str(assessment.subject_user_id),'snapshot':assessment.snapshot})
+    mapped_lineage=[]
+    for node in LineageDatasetNode.objects.filter(organization=dataset.organization,mapped_dataset=dataset).order_by('namespace','name'):
+        observations=node.observations.select_related('event').order_by('-event__event_time')
+        mapped_lineage.append({'namespace':node.namespace,'name':node.name,'mapped_version_id':str(node.mapped_version_id) if node.mapped_version_id else None,'observation_count':observations.count(),'recent_observations':[{'event_id':str(o.event_id),'run_id':str(o.event.run_id),'job_namespace':o.event.job_namespace,'job_name':o.event.job_name,'event_type':o.event.event_type,'event_time':o.event.event_time.isoformat(),'direction':o.direction} for o in observations[:100]})
+    unmapped_lineage=list(LineageDatasetNode.objects.filter(organization=dataset.organization,mapped_dataset__isnull=True).values('namespace','name')[:100])
     content={
         'schema_version':SCHEMA_VERSION,'generated_at':timezone.now().isoformat(),'visibility':'organization',
         'dataset':{'id':str(dataset.pk),'name':dataset.name,'description':dataset.description,'status':dataset.status,'tags':dataset.tags,'created_at':dataset.created_at.isoformat()},
         'version':{'id':str(version.pk),'version_number':version.version_number,'label':version.label,'description':version.description,'checksum_sha256':version.checksum_sha256 or None,'byte_size':version.byte_size,'record_count':version.record_count,'schema_snapshot':version.schema_snapshot,'provenance_declaration':version.provenance_declaration,'created_at':version.created_at.isoformat()},
-        'security':security,'inspection':inspection,'claims':claims,'rights_grants':grants,'recent_history':[{'event':row['event_type'],'target_type':row['target_type'],'target_id':row['target_id'],'occurred_at':row['created_at'].isoformat()} for row in history],
-        'limitations':['A clean malware scan is not a guarantee of safety.','Inspection findings are signals, not proof of errors or scientific invalidity.','Claim verification is scoped to the claim and its evidence; it is not blanket dataset certification.','Rights grants are recorded by SDIX; the platform does not adjudicate legal ownership or lawful collection.','This snapshot has no composite trust score.'],
+        'security':security,'inspection':inspection,'claims':claims,'rights_grants':grants,'readiness_assessments':readiness_records,'lineage':{'mapped_external_datasets':mapped_lineage,'unmapped_external_datasets_in_organization':unmapped_lineage,'unmapped_list_limit':100},'recent_history':[{'event':row['event_type'],'target_type':row['target_type'],'target_id':row['target_id'],'occurred_at':row['created_at'].isoformat()} for row in history],
+        'limitations':['A clean malware scan is not a guarantee of safety.','Inspection findings are signals, not proof of errors or scientific invalidity.','Claim verification is scoped to the claim and its evidence; it is not blanket dataset certification.','Rights grants are recorded by SDIX; the platform does not adjudicate legal ownership or lawful collection.','This snapshot has no composite trust score.','Readiness records are purpose-specific historical assessments, not blanket approval.','Lineage evidence reflects records received and mapped in SDIX and may be incomplete.'],
     }
     return content
 

@@ -78,3 +78,23 @@ class OpenLineageIngestTests(TestCase):
   self.client.force_authenticate(None)
   r=self.client.get(f"/api/v1/datasets/{foreign.pk}/lineage/",HTTP_AUTHORIZATION=f"Bearer {token}")
   self.assertEqual(r.status_code,404)
+
+class LineageCoverageTests(TestCase):
+ def setUp(self):
+  self.user=User.objects.create_user(username="coverage-owner",password="Strong-password-123")
+  self.org=Organization.objects.create(name="Coverage Org",slug="coverage-org")
+  Membership.objects.create(organization=self.org,user=self.user,role="owner")
+  self.client=APIClient();self.client.force_authenticate(self.user)
+  self.url=f"/api/v1/organizations/{self.org.pk}/lineage/coverage/"
+ def test_report_flags_unmapped_dataset_and_incomplete_run(self):
+  node=LineageDatasetNode.objects.create(organization=self.org,namespace="warehouse://",name="unmapped")
+  event=LineageEvent.objects.create(organization=self.org,run_id=uuid.uuid4(),job_namespace="demo",job_name="incomplete",event_type="RUNNING",event_time="2026-11-27T10:00:00Z",event_hash=uuid.uuid4().hex,created_by=self.user)
+  LineageEventDataset.objects.create(event=event,node=node,direction="input",ordinal=0)
+  response=self.client.get(self.url)
+  self.assertEqual(response.status_code,200)
+  self.assertEqual(response.data["coverage"]["unmapped_nodes"],1)
+  self.assertEqual(len(response.data["unlinked_datasets"]),1)
+  issues=response.data["incomplete_pipeline_runs"][0]["issues"]
+  self.assertIn("missing_start",issues)
+  self.assertIn("missing_terminal_event",issues)
+  self.assertIn("no_output_datasets",issues)
