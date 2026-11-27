@@ -67,7 +67,7 @@ class EngineTests(TestCase):
   claim=Claim.objects.create(organization=self.org,dataset=self.dataset,category="origin",statement="Source",created_by=self.user)
   reviewer=User.objects.create_user(username="reviewer")
   Membership.objects.create(organization=self.org,user=reviewer,role="admin")
-  ClaimAssessment.objects.create(claim=claim,status="verified",method="human_review",rationale="Reviewed",reviewer=reviewer)
+  ClaimAssessment.objects.create(claim=claim,status="corroborated",method="external_validation",rationale="Reviewed",reviewer=reviewer)
   result=self.assess(AccessGrant.Purpose.RESEARCH)
   self.assertIn("origin_supporting_evidence",result["snapshot"]["missing_evidence"])
 class APIAndSnapshotTests(TestCase):

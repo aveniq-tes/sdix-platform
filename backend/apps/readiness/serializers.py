@@ -9,10 +9,12 @@ class ReadinessRequestSerializer(serializers.Serializer):
  declared_context=serializers.JSONField(required=False,default=dict)
  def validate_declared_context(self,value):
   if not isinstance(value,dict):raise serializers.ValidationError("Context must be a JSON object.")
-  if len(value)>30:raise serializers.ValidationError("Context has a maximum of 30 top-level keys.")
+  allowed={"description","geography","time_period","population","sampling_method","limitations","model_family","business_context"}
+  unknown=set(value)-allowed
+  if unknown:raise serializers.ValidationError({"unknown_keys":sorted(unknown)})
   for k,v in value.items():
-   if not isinstance(k,str) or len(k)>80:raise serializers.ValidationError("Context keys must be strings of at most 80 characters.")
-   if isinstance(v,str) and len(v)>2000:raise serializers.ValidationError("Context strings are limited to 2000 characters.")
+   if not isinstance(v,str):raise serializers.ValidationError("Context values must be strings.")
+   if len(v)>500:raise serializers.ValidationError(f"{k} is limited to 500 characters.")
   return value
 class ReadinessAssessmentSerializer(serializers.ModelSerializer):
  dataset_id=serializers.UUIDField(source="dataset_version.dataset_id",read_only=True)
