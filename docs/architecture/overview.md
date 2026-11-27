@@ -12,9 +12,10 @@ Provide a secure, auditable environment for organisations to register, version, 
 4. **Evidence registry** — evidence records, integrity hashes, visibility rules, verification state, and audit history.
 5. **Rights and policy enforcement** — purpose/action-specific grants and centralized decisions.
 6. **Inspection framework** — common orchestration contract with modality-specific inspectors.
-7. **Agent governance** — scoped task execution through approved tools and policy checks.
-8. **Trust Passport** — evidence-backed claims, provenance, quality/security summaries, rights, limitations, and history.
-9. **Data exchange** — controlled discovery, licensing, and access fulfillment.
+7. **Dataset readiness assessment** — purpose- and version-specific evaluation combining scan state, inspection findings, provenance evidence, and policy simulation without blanket approval.
+8. **Agent governance** — scoped task execution through approved tools and policy checks.
+9. **Trust Passport** — evidence-backed claims, provenance, quality/security summaries, rights, limitations, and history.
+10. **Data exchange** — controlled discovery, licensing, and access fulfillment.
 
 ## Trust boundaries
 

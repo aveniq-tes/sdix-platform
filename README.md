@@ -2,7 +2,7 @@
 
 Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, and an administrator-only policy simulator are committed. Tests run successfully in GitHub Actions on 27 November 2026; local Codespaces verification and live scanner integration remain outstanding.
+**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, and an administrator-only policy simulator are committed. GitHub Actions verified 52 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification and live scanner integration remain outstanding.
 
 ## Principles
 - Security/privacy by default; tenant boundaries enforced server-side.

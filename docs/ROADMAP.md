@@ -54,6 +54,9 @@
 - [x] Stable policy reason codes and human-readable decision explanations
 - [x] Administrator-only dry-run policy simulation with candidate-grant diagnostics
 - [x] Policy simulation audit event and API-key scope
+- [x] Regression test for older matching grants beyond the 100-item diagnostic window
+- [x] Explicit CI test-module discovery and zero-tests guard
+- [x] 52 automated tests passed in GitHub Actions (2026-11-27)
 - [ ] Integrate PEP checks into all sensitive data operations
 - [ ] Security review of grant matching and policy simulation
 
@@ -68,12 +71,19 @@
 - [ ] Additional formats and cross-field checks
 - [ ] Runtime verification and resource/security review
 
-## Milestone 6 — Agent governance
+## Milestone 6 — Dataset readiness assessment
+- [ ] Purpose-specific, version-bound assessment profiles
+- [ ] Join scan state, inspection findings, evidence-backed claims, and rights simulation
+- [ ] Distinguish eligible, conditional, human-review, blocked, and insufficient-evidence outcomes
+- [ ] Immutable, checksummed assessment snapshots
+- [ ] Tenant-scoped API and regression tests
+
+## Milestone 7 — Agent governance
 - [ ] Task contracts, tool allow-list, execution limits
 - [ ] Policy checks per tool action
 - [ ] Prompt-injection-resistant content handling
 
-## Milestone 7 — Trust Passport
+## Milestone 8 — Trust Passport
 - [x] Immutable version-bound snapshot model
 - [x] Canonical JSON SHA-256 integrity digest
 - [x] Claims, evidence, rights, inspection, security, and audit summaries
@@ -81,10 +91,10 @@
 - [ ] Disclosure controls and approved public redaction workflow
 - [ ] Signature/export verification
 
-## Milestone 8 — Data exchange
+## Milestone 9 — Data exchange
 - [ ] Discovery, rights-aware listing, request/approval, fulfillment
 
-## Milestone 9 — Production readiness
+## Milestone 10 — Production readiness
 - [ ] PostgreSQL and production private object storage
 - [ ] Deployment automation, observability, rate limits
 - [ ] Security review and incident process

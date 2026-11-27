@@ -75,7 +75,7 @@ A separate Fabric/Databricks discussion describes practical friction when sharin
 | Practitioner friction | SDIX capability | Status |
 |---|---|---|
 | Governance adoption and missing stewardship | Guided intake, ownership and review tasks | Planned |
-| Policy troubleshooting | Explainable decisions and dry-run simulation | Implemented in code; full CI test verification pending |
+| Policy troubleshooting | Explainable decisions and dry-run simulation | Implemented and verified by GitHub Actions (52 tests passed) |
 | Risky permission changes | Policy diff and preflight simulation | Future extension |
 | Partial lineage | OpenLineage adapter and coverage labels | Planned |
 | Fragmented ML toolchain | Versioned integrations and external run references | Planned |
