@@ -1,0 +1,108 @@
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+from apps.organizations.models import Membership,Organization
+from apps.datasets.models import Dataset,DatasetVersion
+from apps.intake.models import Artifact
+from apps.inspection.models import InspectionRun,Finding
+from apps.evidence.models import Claim,ClaimAssessment,EvidenceItem,ClaimEvidenceLink
+from apps.policy.models import AccessGrant
+from .models import ReadinessAssessment
+from .profiles import PROFILES
+from .services import assess_dataset_readiness
+User=get_user_model()
+class EngineTests(TestCase):
+ def setUp(self):
+  self.user=User.objects.create_user(username="readiness",password="Strong-password-123")
+  self.org=Organization.objects.create(name="Readiness",slug="readiness-test")
+  Membership.objects.create(organization=self.org,user=self.user,role="owner")
+  self.dataset=Dataset.objects.create(organization=self.org,name="Data",created_by=self.user)
+  self.version=DatasetVersion.objects.create(dataset=self.dataset,version_number=1,created_by=self.user,checksum_sha256="a"*64)
+ def artifact(self,state="clean",scan="clean"):
+  return Artifact.objects.create(dataset_version=self.version,file="test.csv",original_filename="test.csv",detected_format="csv",checksum_sha256="b"*64,byte_size=10,state=state,scan_details={"result":scan})
+ def completed_run(self,artifact):
+  r=InspectionRun.objects.create(organization=self.org,dataset_version=self.version,artifact=artifact,requested_by=self.user)
+  r.state="running";r.save(update_fields=["state"])
+  r.state="completed";r.save(update_fields=["state"])
+  return r
+ def assess(self,purpose=AccessGrant.Purpose.QUALITY):
+  return assess_dataset_readiness(version=self.version,subject=self.user,purpose=purpose)
+ def test_quality_profile_mapping(self):
+  self.assertEqual(PROFILES[AccessGrant.Purpose.TRAINING]["action"],AccessGrant.Action.TRAIN)
+  self.assertIn("rights",PROFILES[AccessGrant.Purpose.TRAINING]["required_claims"])
+ def test_missing_artifact_is_insufficient(self):
+  self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.INSUFFICIENT)
+ def test_quarantined_artifact_blocks(self):
+  self.artifact("quarantined","pending")
+  self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.BLOCKED)
+ def test_clean_artifact_without_inspection_insufficient(self):
+  self.artifact()
+  result=self.assess()
+  self.assertEqual(result["outcome"],ReadinessAssessment.Outcome.INSUFFICIENT)
+  self.assertIn("inspection_run_for_current_artifact",result["snapshot"]["missing_evidence"])
+ def test_clean_quality_profile_is_eligible(self):
+  a=self.artifact();self.completed_run(a)
+  self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.ELIGIBLE)
+ def test_critical_finding_blocks(self):
+  a=self.artifact();r=self.completed_run(a)
+  Finding.objects.create(run=r,code="critical",category="security",severity="critical",title="Critical",description="Test finding")
+  self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.BLOCKED)
+ def test_high_finding_requires_review(self):
+  a=self.artifact();r=self.completed_run(a)
+  Finding.objects.create(run=r,code="high",category="quality",severity="high",title="High",description="Test finding")
+  self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.REVIEW)
+ def test_denied_training_use_is_blocked_and_claims_missing(self):
+  result=self.assess(AccessGrant.Purpose.TRAINING)
+  self.assertEqual(result["outcome"],ReadinessAssessment.Outcome.BLOCKED)
+  self.assertIn("policy_denied_for_intended_use",result["snapshot"]["blockers"])
+  self.assertIn("rights",result["snapshot"]["missing_evidence"])
+ def test_contradicting_claim_evidence_requires_review(self):
+  claim=Claim.objects.create(organization=self.org,dataset=self.dataset,category="origin",statement="Source",created_by=self.user)
+  ev=EvidenceItem.objects.create(organization=self.org,dataset=self.dataset,kind="declaration",title="Declaration",created_by=self.user)
+  ClaimEvidenceLink.objects.create(claim=claim,evidence=ev,relation="contradicts",created_by=self.user)
+  ClaimAssessment.objects.create(claim=claim,status="corroborated",method="external_validation",rationale="Review",reviewer=self.user)
+  result=self.assess(AccessGrant.Purpose.RESEARCH)
+  self.assertIn("origin_contradictory_evidence",result["snapshot"]["human_review_reasons"])
+ def test_claim_assessment_without_support_does_not_pass(self):
+  claim=Claim.objects.create(organization=self.org,dataset=self.dataset,category="origin",statement="Source",created_by=self.user)
+  reviewer=User.objects.create_user(username="reviewer")
+  Membership.objects.create(organization=self.org,user=reviewer,role="admin")
+  ClaimAssessment.objects.create(claim=claim,status="verified",method="human_review",rationale="Reviewed",reviewer=reviewer)
+  result=self.assess(AccessGrant.Purpose.RESEARCH)
+  self.assertIn("origin_supporting_evidence",result["snapshot"]["missing_evidence"])
+class APIAndSnapshotTests(TestCase):
+ def setUp(self):
+  self.user=User.objects.create_user(username="readiness-api",password="Strong-password-123")
+  self.org=Organization.objects.create(name="API tenant",slug="readiness-api")
+  Membership.objects.create(organization=self.org,user=self.user,role="owner")
+  self.ds=Dataset.objects.create(organization=self.org,name="Dataset",created_by=self.user)
+  self.version=DatasetVersion.objects.create(dataset=self.ds,version_number=1,created_by=self.user)
+  self.client=APIClient();self.client.force_authenticate(self.user)
+  self.url=f"/api/v1/datasets/{self.ds.pk}/versions/{self.version.pk}/readiness-assessments/"
+ def test_create_and_get_snapshot(self):
+  r=self.client.post(self.url,{"purpose":"internal_quality_review","declared_context":{"scenario":"qa"}},format="json")
+  self.assertEqual(r.status_code,201)
+  self.assertEqual(r.data["outcome"],"insufficient_evidence")
+  self.assertEqual(len(r.data["checksum_sha256"]),64)
+  detail=self.client.get(f"/api/v1/readiness-assessments/{r.data['id']}/")
+  self.assertEqual(detail.status_code,200)
+ def test_snapshot_immutable(self):
+  r=self.client.post(self.url,{"purpose":"internal_quality_review"},format="json")
+  obj=ReadinessAssessment.objects.get(pk=r.data["id"]);obj.outcome="eligible"
+  with self.assertRaises(Exception):obj.save()
+ def test_foreign_tenant_cannot_retrieve(self):
+  r=self.client.post(self.url,{"purpose":"internal_quality_review"},format="json")
+  stranger=User.objects.create_user(username="stranger")
+  foreign=Organization.objects.create(name="Foreign",slug="foreign-ready")
+  Membership.objects.create(organization=foreign,user=stranger,role="owner")
+  self.client.force_authenticate(stranger)
+  self.assertEqual(self.client.get(f"/api/v1/readiness-assessments/{r.data['id']}/").status_code,404)
+ def test_auditor_cannot_create(self):
+  auditor=User.objects.create_user(username="auditor")
+  Membership.objects.create(organization=self.org,user=auditor,role="auditor")
+  self.client.force_authenticate(auditor)
+  self.assertEqual(self.client.post(self.url,{"purpose":"internal_quality_review"},format="json").status_code,403)
+ def test_invalid_profile_rejected(self):
+  self.assertEqual(self.client.post(self.url,{"purpose":"bogus"},format="json").status_code,400)
+ def test_context_must_be_object(self):
+  self.assertEqual(self.client.post(self.url,{"purpose":"internal_quality_review","declared_context":[]},format="json").status_code,400)
