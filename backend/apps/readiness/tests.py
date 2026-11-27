@@ -18,6 +18,13 @@ class EngineTests(TestCase):
   Membership.objects.create(organization=self.org,user=self.user,role="owner")
   self.dataset=Dataset.objects.create(organization=self.org,name="Data",created_by=self.user)
   self.version=DatasetVersion.objects.create(dataset=self.dataset,version_number=1,created_by=self.user,checksum_sha256="a"*64)
+ def allow_purpose(self,purpose):
+  approver=User.objects.create_user(username=f"approver-{purpose}")
+  Membership.objects.create(organization=self.org,user=approver,role="admin")
+  evidence=EvidenceItem.objects.create(organization=self.org,dataset=self.dataset,kind="agreement_reference",title="Permission evidence",created_by=self.user)
+  grant=AccessGrant.objects.create(organization=self.org,dataset=self.dataset,subject_user=self.user,action=PROFILES[purpose]["action"],purpose=purpose,basis="Test authorisation",evidence_item=evidence,grantor=self.user)
+  GrantEvent.objects.create(grant=grant,event_type="approved",actor=approver,reason="Reviewed test grant")
+  return grant
  def artifact(self,state="clean",scan="clean"):
   return Artifact.objects.create(dataset_version=self.version,file="test.csv",original_filename="test.csv",detected_format="csv",checksum_sha256="b"*64,byte_size=10,state=state,scan_details={"result":scan})
  def completed_run(self,artifact):
@@ -31,16 +38,19 @@ class EngineTests(TestCase):
   self.assertEqual(PROFILES[AccessGrant.Purpose.TRAINING]["action"],AccessGrant.Action.TRAIN)
   self.assertIn("rights",PROFILES[AccessGrant.Purpose.TRAINING]["required_claims"])
  def test_missing_artifact_is_insufficient(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.INSUFFICIENT)
  def test_quarantined_artifact_blocks(self):
   self.artifact("quarantined","pending")
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.BLOCKED)
  def test_clean_artifact_without_inspection_insufficient(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
   self.artifact()
   result=self.assess()
   self.assertEqual(result["outcome"],ReadinessAssessment.Outcome.INSUFFICIENT)
   self.assertIn("inspection_run_for_current_artifact",result["snapshot"]["missing_evidence"])
  def test_clean_quality_profile_is_eligible(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
   a=self.artifact();self.completed_run(a)
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.ELIGIBLE)
  def test_critical_finding_blocks(self):
@@ -48,6 +58,7 @@ class EngineTests(TestCase):
   Finding.objects.create(run=r,code="critical",category="security",severity="critical",title="Critical",description="Test finding")
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.BLOCKED)
  def test_high_finding_requires_review(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
   a=self.artifact();r=self.completed_run(a)
   Finding.objects.create(run=r,code="high",category="quality",severity="high",title="High",description="Test finding")
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.REVIEW)
@@ -57,6 +68,7 @@ class EngineTests(TestCase):
   self.assertIn("policy_denied_for_intended_use",result["snapshot"]["blockers"])
   self.assertIn("rights",result["snapshot"]["missing_evidence"])
  def test_contradicting_claim_evidence_requires_review(self):
+  self.allow_purpose(AccessGrant.Purpose.RESEARCH)
   claim=Claim.objects.create(organization=self.org,dataset=self.dataset,category="origin",statement="Source",created_by=self.user)
   ev=EvidenceItem.objects.create(organization=self.org,dataset=self.dataset,kind="declaration",title="Declaration",created_by=self.user)
   ClaimEvidenceLink.objects.create(claim=claim,evidence=ev,relation="contradicts",created_by=self.user)
@@ -80,7 +92,7 @@ class APIAndSnapshotTests(TestCase):
   self.client=APIClient();self.client.force_authenticate(self.user)
   self.url=f"/api/v1/datasets/{self.ds.pk}/versions/{self.version.pk}/readiness-assessments/"
  def test_create_and_get_snapshot(self):
-  r=self.client.post(self.url,{"purpose":"internal_quality_review","declared_context":{"scenario":"qa"}},format="json")
+  r=self.client.post(self.url,{"purpose":"internal_quality_review","declared_context":{"description":"qa"}},format="json")
   self.assertEqual(r.status_code,201)
   self.assertEqual(r.data["outcome"],"insufficient_evidence")
   self.assertEqual(len(r.data["checksum_sha256"]),64)
