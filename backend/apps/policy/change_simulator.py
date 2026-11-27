@@ -63,6 +63,7 @@ def simulate_policy_change(*,organization,actor,values):
   "operation":op,"created_at":timezone.now().isoformat(),"organization_id":str(organization.pk),
   "dataset":{"id":str(dataset.pk),"name":dataset.name},
   "action":action,"purpose":purpose,
+  "dataset_version_scope_id":str((version or (target.dataset_version if target else None)).pk) if (version or (target.dataset_version if target else None)) else None,
   "target_grant_id":str(target.pk) if target else None,
   "proposed_grant":{"subject_user_id":str(values["subject_user"].pk) if values.get("subject_user") else None,"action":action,"purpose":purpose,"dataset_version_id":str(version.pk) if version else None,"evidence_item_id":str(values["evidence_item"].pk) if values.get("evidence_item") else None,"starts_at":values["starts_at"].isoformat(),"expires_at":values.get("expires_at").isoformat() if values.get("expires_at") else None} if op=="grant" else {},
   "summary":summary,"subjects_evaluated":len(subjects),"versions_evaluated":len(versions),
@@ -72,4 +73,5 @@ def simulate_policy_change(*,organization,actor,values):
  }
  canonical=json.dumps(snapshot,sort_keys=True,separators=(",",":"),ensure_ascii=False,default=str)
  digest=hashlib.sha256(canonical.encode()).hexdigest()
- return PolicyChangeSimulation.objects.create(organization=organization,dataset=dataset,dataset_version=version,requested_by=actor,subject_user=values.get("subject_user"),operation=op,target_grant=target,action=action,purpose=purpose,proposed_grant=snapshot["proposed_grant"],snapshot=snapshot,checksum_sha256=digest)
+ resolved_version=version or (target.dataset_version if target else None)
+ return PolicyChangeSimulation.objects.create(organization=organization,dataset=dataset,dataset_version=resolved_version,requested_by=actor,subject_user=values.get("subject_user"),operation=op,target_grant=target,action=action,purpose=purpose,proposed_grant=snapshot["proposed_grant"],snapshot=snapshot,checksum_sha256=digest)
