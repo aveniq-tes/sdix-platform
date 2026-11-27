@@ -18,6 +18,7 @@ class Migration(migrations.Migration):
  ("requested_by",models.ForeignKey(to=settings.AUTH_USER_MODEL,on_delete=django.db.models.deletion.PROTECT,related_name="sdix_readiness_requested")),
  ("subject_user",models.ForeignKey(to=settings.AUTH_USER_MODEL,on_delete=django.db.models.deletion.PROTECT,related_name="sdix_readiness_subject")),
  ]),
+ migrations.AlterModelOptions(name="readinessassessment",options={"ordering":["-created_at"]}),
  migrations.AddIndex(model_name="readinessassessment",index=models.Index(fields=["organization","created_at"],name="readiness_org_created_idx")),
  migrations.AddIndex(model_name="readinessassessment",index=models.Index(fields=["dataset_version","purpose","created_at"],name="readiness_version_purpose_idx")),
  ]
