@@ -33,7 +33,7 @@ class Migration(migrations.Migration):
    ("prior_version",models.ForeignKey(to="datasets.datasetversion",on_delete=django.db.models.deletion.PROTECT,null=True,blank=True,related_name="lineage_prior_mappings")),
   ],options={"ordering":["-created_at"]}),
   migrations.CreateModel(name="LineageEventDataset",fields=[
-   ("id",models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False,serialize=False)),("direction",models.CharField(max_length=8,choices=[("input","Input"),("output","Output")])),("facets_summary",models.JSONField(default=dict,blank=True)),
+   ("id",models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False,serialize=False)),("direction",models.CharField(max_length=8,choices=[("input","Input"),("output","Output")])),("ordinal",models.PositiveSmallIntegerField(default=0)),("facets_summary",models.JSONField(default=dict,blank=True)),
    ("event",models.ForeignKey(to="lineage.lineageevent",on_delete=django.db.models.deletion.PROTECT,related_name="dataset_observations")),
    ("node",models.ForeignKey(to="lineage.lineagedatasetnode",on_delete=django.db.models.deletion.PROTECT,related_name="observations")),
   ]),
@@ -41,5 +41,5 @@ class Migration(migrations.Migration):
   migrations.AddIndex(model_name="lineageevent",index=models.Index(fields=["organization","run_id"],name="lineage_org_run_idx")),
   migrations.AddIndex(model_name="lineageevent",index=models.Index(fields=["organization","job_namespace","job_name"],name="lineage_org_job_idx")),
   migrations.AddConstraint(model_name="lineagedatasetnode",constraint=models.UniqueConstraint(fields=("organization","namespace","name"),name="lineage_org_namespace_name_unique")),
-  migrations.AddConstraint(model_name="lineageeventdataset",constraint=models.UniqueConstraint(fields=("event","node","direction"),name="lineage_event_node_direction_unique")),
+  migrations.AddConstraint(model_name="lineageeventdataset",constraint=models.UniqueConstraint(fields=("event","direction","ordinal"),name="lineage_event_direction_ordinal_unique")),
  ]

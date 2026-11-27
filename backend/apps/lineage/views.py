@@ -31,7 +31,8 @@ class LineageEventListView(generics.GenericAPIView):
  def get(self,request,organization_id=None):
   org,_=resolve_org(request,organization_id)
   qs=LineageEvent.objects.filter(organization=org).prefetch_related("dataset_observations__node").order_by("-received_at")
-  limit=min(int(request.query_params.get("limit",25)),100)
+  try: limit=max(1,min(int(request.query_params.get("limit",25)),100))
+  except (TypeError,ValueError): raise serializers.ValidationError({"limit":"Must be an integer between 1 and 100."})
   records=[]
   for event in qs[:limit]:
    records.append({"id":str(event.pk),"run_id":str(event.run_id),"job":{"namespace":event.job_namespace,"name":event.job_name},"event_type":event.event_type,"event_time":event.event_time.isoformat(),"producer":event.producer,"schema_url":event.schema_url,"facets_summary":event.facets_summary,"datasets":[{"namespace":o.node.namespace,"name":o.node.name,"direction":o.direction,"facets_summary":o.facets_summary,"mapped_dataset_id":str(o.node.mapped_dataset_id) if o.node.mapped_dataset_id else None,"mapped_version_id":str(o.node.mapped_version_id) if o.node.mapped_version_id else None} for o in event.dataset_observations.all()]})
@@ -55,9 +56,9 @@ class LineageEventListView(generics.GenericAPIView):
   })
   if created:
    for direction,records in [("input",d.get("inputs",[])),("output",d.get("outputs",[]))]:
-    for item in records:
+    for ordinal,item in enumerate(records):
      node,_=LineageDatasetNode.objects.get_or_create(organization=org,namespace=item["namespace"],name=item["name"])
-     LineageEventDataset.objects.get_or_create(event=event,node=node,direction=direction,defaults={"facets_summary":facets[direction+"s"][records.index(item)]})
+     LineageEventDataset.objects.get_or_create(event=event,direction=direction,ordinal=ordinal,node=node,defaults={"facets_summary":facets[direction+"s"][ordinal]})
    record_event(organization=org,actor=actor,event_type="lineage.event.received",target_type="lineage_event",target_id=event.pk,request=request,metadata={"status":event.event_type.lower()})
   result={"event_id":str(event.pk),"event_hash":event.event_hash,"duplicate":not created,"event_type":event.event_type,"run_id":str(event.run_id),"dataset_observations":event.dataset_observations.count()}
   return Response(result,status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
@@ -103,6 +104,7 @@ class DatasetLineageView(generics.GenericAPIView):
  required_scopes={"GET":["lineage.read"]}
  def get(self,request,dataset_id):
   ds=Dataset.objects.filter(pk=dataset_id,organization__memberships__user=request.user,organization__memberships__is_active=True).distinct().first()
+  if isinstance(request.auth,APIKey) and ds and ds.organization_id!=request.auth.organization_id:ds=None
   if not ds:raise NotFound("Dataset not found.")
   nodes=LineageDatasetNode.objects.filter(organization=ds.organization,mapped_dataset=ds).select_related("mapped_version")
   version_id=request.query_params.get("version_id")

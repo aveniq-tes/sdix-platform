@@ -58,9 +58,10 @@ class LineageEventDataset(models.Model):
  event=models.ForeignKey(LineageEvent,on_delete=models.PROTECT,related_name="dataset_observations")
  node=models.ForeignKey(LineageDatasetNode,on_delete=models.PROTECT,related_name="observations")
  direction=models.CharField(max_length=8,choices=Direction.choices)
+ ordinal=models.PositiveSmallIntegerField(default=0)
  facets_summary=models.JSONField(default=dict,blank=True)
  class Meta:
-  constraints=[models.UniqueConstraint(fields=["event","node","direction"],name="lineage_event_node_direction_unique")]
+  constraints=[models.UniqueConstraint(fields=["event","direction","ordinal"],name="lineage_event_direction_ordinal_unique")]
  def save(self,*args,**kwargs):
   if not self._state.adding:raise ValidationError("Lineage observations are append-only.")
   if self.event.organization_id!=self.node.organization_id:raise ValidationError("Event and dataset node must share tenant.")
