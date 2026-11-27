@@ -2,7 +2,7 @@
 
 Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, administrator policy simulation, and the deterministic Dataset Readiness Assessment Engine are committed. GitHub Actions verified 52 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification and live scanner integration remain outstanding.
+**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, administrator policy simulation, Dataset Readiness Assessment Engine, OpenLineage ingestion/mapping, and policy-change impact simulator are committed. GitHub Actions verified 85 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification and live OpenLineage client integration remain outstanding.
 
 ## Principles
 - Security/privacy by default; tenant boundaries enforced server-side.
@@ -21,7 +21,7 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/apps/audit: append-only audit records and tenant audit API
 - backend/apps/intake: private quarantine upload endpoint (CSV/JSON/TXT)
 - backend/apps/evidence: claim/evidence records and review assessment APIs
-- backend/apps/policy: purpose-bound grants, approval/revocation, decisions, and dry-run simulation
+- backend/apps/policy: purpose-bound grants, approval/revocation, decisions, access preview, and policy-change preflight simulation
 - backend/apps/authn: hashed scoped API keys, issuance, expiry, revocation
 - backend/apps/inspection: bounded CSV/JSON inspection, findings and review API
 - backend/apps/passport: versioned evidence-backed Trust Passport snapshots
