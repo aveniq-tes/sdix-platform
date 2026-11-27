@@ -81,7 +81,9 @@ class PolicyChangeSimulationTests(TestCase):
   self.assertEqual(r.status_code,404)
  def test_cross_tenant_grant_rejected(self):
   foreign=Organization.objects.create(name="Foreign grants",slug="foreign-grants")
-  grant=AccessGrant.objects.create(organization=foreign,dataset=Dataset.objects.create(organization=foreign,name="Foreign dataset",created_by=self.owner),subject_user=self.external,action="model.train",purpose="model_training",basis="x",grantor=self.owner)
+  Membership.objects.create(organization=foreign,user=self.owner,role="owner")
+  foreign_dataset=Dataset.objects.create(organization=foreign,name="Foreign dataset",created_by=self.owner)
+  grant=AccessGrant.objects.create(organization=foreign,dataset=foreign_dataset,subject_user=self.external,action="model.train",purpose="model_training",basis="x",grantor=self.owner)
   r=self.post_revoke(grant)
   self.assertEqual(r.status_code,400)
  def test_detail_endpoint_retrieves_simulation(self):
