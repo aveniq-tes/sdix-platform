@@ -5,6 +5,7 @@ from .models import PolicyChangeSimulation
 from .services import simulate_access
 MAX_SUBJECTS=100
 MAX_VERSIONS=50
+MAX_MATRIX=1000
 
 def _impact(before,after):
  if not before and after:return "access_added"
@@ -34,16 +35,18 @@ def simulate_policy_change(*,organization,actor,values):
  else:
   subjects=[values["subject_user"]];action=values["action"];purpose=values["purpose"]
   versions,version_truncated=_versions(dataset,version)
- matrix=[]
+ matrix=[];matrix_truncated=False
  for subject in subjects:
   for ver in versions:
+   if len(matrix)>=MAX_MATRIX:
+    matrix_truncated=True;break
    before=simulate_access(actor=subject,dataset=dataset,action=action,purpose=purpose,dataset_version=ver)
    if op==PolicyChangeSimulation.Operation.REVOKE:
     after=simulate_access(actor=subject,dataset=dataset,action=action,purpose=purpose,dataset_version=ver,excluded_grant_ids=[target.pk])
    else:
     proposed={
      "subject_user_id":subject.pk,"action":action,"purpose":purpose,
-     "dataset_version_id":ver.pk if ver else None,
+     "dataset_version_id":version.pk if version else None,
      "starts_at":values["starts_at"],"expires_at":values.get("expires_at")
     }
     after=simulate_access(actor=subject,dataset=dataset,action=action,purpose=purpose,dataset_version=ver,hypothetical_grant=proposed)
@@ -63,7 +66,7 @@ def simulate_policy_change(*,organization,actor,values):
   "target_grant_id":str(target.pk) if target else None,
   "proposed_grant":{"subject_user_id":str(values["subject_user"].pk) if values.get("subject_user") else None,"action":action,"purpose":purpose,"dataset_version_id":str(version.pk) if version else None,"evidence_item_id":str(values["evidence_item"].pk) if values.get("evidence_item") else None,"starts_at":values["starts_at"].isoformat(),"expires_at":values.get("expires_at").isoformat() if values.get("expires_at") else None} if op=="grant" else {},
   "summary":summary,"subjects_evaluated":len(subjects),"versions_evaluated":len(versions),
-  "subjects_truncated":subject_truncated,"versions_truncated":version_truncated,
+  "subjects_truncated":subject_truncated,"versions_truncated":version_truncated,"matrix_truncated":matrix_truncated,
   "matrix":matrix,
   "limitations":["Dry-run only: no grant or lifecycle event is created.","Proposed grants authorize only hypothetically if later created, approved, and active.","Simulation is limited to the subjects and dataset versions included in this matrix.","Protected operations must re-check authorization at execution."]
  }
