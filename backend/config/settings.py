@@ -114,12 +114,14 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "same-origin"
 
+# Put API-key auth first so invalid/expired Bearer credentials receive a
+# proper 401 challenge instead of being converted to 403 by session auth.
 AUTHENTICATION_CLASSES = [
-    "rest_framework.authentication.SessionAuthentication",
     "apps.authn.authentication.APIKeyAuthentication",
+    "rest_framework.authentication.SessionAuthentication",
 ]
 if DEBUG:
-    AUTHENTICATION_CLASSES.insert(1, "rest_framework.authentication.BasicAuthentication")
+    AUTHENTICATION_CLASSES.insert(2, "rest_framework.authentication.BasicAuthentication")
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": AUTHENTICATION_CLASSES,
