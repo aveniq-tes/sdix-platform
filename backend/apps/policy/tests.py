@@ -210,3 +210,29 @@ class PolicyEngineAPITests(TestCase):
         self.client.force_authenticate(self.external)
         response = self.simulate(self.external)
         self.assertEqual(response.status_code, 404)
+
+    def test_old_valid_grant_is_not_hidden_by_diagnostic_limit(self):
+        grant_id = self.create_grant()
+        self.approve(grant_id)
+
+        # Add more than the diagnostic display limit of newer, non-matching grants.
+        # The real authorization result must still find the older matching grant.
+        for index in range(101):
+            AccessGrant.objects.create(
+                organization=self.org,
+                dataset=self.dataset,
+                subject_user=self.owner,
+                action="model.train",
+                purpose="model_training",
+                basis=f"Non-matching grant {index}",
+                grantor=self.owner,
+            )
+
+        response = self.simulate(self.external)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["allowed"])
+        self.assertTrue(response.data["candidate_grants_truncated"])
+        self.assertGreater(response.data["candidate_grant_count"], 100)
+        self.assertTrue(
+            any(item["grant_id"] == grant_id for item in response.data["candidate_grants"])
+        )

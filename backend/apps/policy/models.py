@@ -90,11 +90,17 @@ class AccessGrant(models.Model):
 
     @property
     def lifecycle_status(self):
-        latest = self.events.order_by("-created_at", "-id").first()
+        prefetched_events = getattr(self, "_prefetched_objects_cache", {}).get("events")
+        if prefetched_events is not None:
+            latest = prefetched_events[0] if prefetched_events else None
+        else:
+            latest = self.events.order_by("-created_at", "-id").first()
+
         if not latest:
             return "pending"
         if latest.event_type != "approved":
             return latest.event_type
+
         now = timezone.now()
         if self.starts_at > now:
             return "scheduled"
@@ -117,7 +123,7 @@ class GrantEvent(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["-created_at"]
+        ordering = ["-created_at", "-id"]
 
     def save(self, *args, **kwargs):
         if not self._state.adding:

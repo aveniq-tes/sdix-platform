@@ -1,8 +1,11 @@
 import re
 
+from django.db.models import OuterRef, Prefetch, Q, Subquery
+from django.utils import timezone
+
 from apps.organizations.models import Membership
 from apps.audit.services import record_event
-from .models import AccessGrant, PolicyDecision
+from .models import AccessGrant, GrantEvent, PolicyDecision
 
 POLICY_VERSION = "sdix-policy-0.2"
 BASELINE = {
@@ -23,32 +26,49 @@ GRANT_REQUIRED = set(AccessGrant.Action.values)
 MAX_SIMULATION_GRANTS = 100
 
 
+def _base_result(*, actor, dataset, action, purpose, dataset_version, allowed, reason, explanation, checks, candidates=None, truncated=False, matched_grant=None, candidate_count=0):
+    return {
+        "allowed": allowed,
+        "reason_code": reason,
+        "explanation": explanation,
+        "policy_version": POLICY_VERSION,
+        "dry_run": True,
+        "decision_will_be_recorded": False,
+        "action": action,
+        "purpose": purpose,
+        "subject_user_id": str(actor.pk),
+        "dataset_id": str(dataset.pk),
+        "dataset_version_id": str(dataset_version.pk) if dataset_version else None,
+        "checks": checks,
+        "candidate_grants": candidates or [],
+        "candidate_grant_count": candidate_count,
+        "candidate_grants_truncated": truncated,
+        "_matched_grant": matched_grant,
+    }
+
+
 def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
     """
-    Evaluate policy conditions without creating a PolicyDecision.
+    Preview policy conditions without creating a PolicyDecision.
 
-    This is an administrative preview only. Protected operations must call
-    evaluate_access again immediately before execution.
+    Authorization is determined with an unbounded, database-filtered query.
+    The separately bounded candidate list is diagnostic only and must never
+    change the allow/deny result.
     """
     organization = dataset.organization
+
     if dataset_version and dataset_version.dataset_id != dataset.pk:
-        return {
-            "allowed": False,
-            "reason_code": "version_scope_mismatch",
-            "explanation": "The selected version does not belong to this dataset.",
-            "policy_version": POLICY_VERSION,
-            "dry_run": True,
-            "decision_will_be_recorded": False,
-            "action": action,
-            "purpose": purpose,
-            "subject_user_id": str(actor.pk),
-            "dataset_id": str(dataset.pk),
-            "dataset_version_id": str(dataset_version.pk),
-            "checks": [{"code": "version_belongs_to_dataset", "passed": False}],
-            "candidate_grants": [],
-            "candidate_grants_truncated": False,
-            "_matched_grant": None,
-        }
+        return _base_result(
+            actor=actor,
+            dataset=dataset,
+            action=action,
+            purpose=purpose,
+            dataset_version=dataset_version,
+            allowed=False,
+            reason="version_scope_mismatch",
+            explanation="The selected version does not belong to this dataset.",
+            checks=[{"code": "version_belongs_to_dataset", "passed": False}],
+        )
 
     membership = Membership.objects.filter(
         organization=organization,
@@ -66,73 +86,133 @@ def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
             if allowed
             else "An active membership with a permitted role is required for this action."
         )
-        return {
-            "allowed": allowed,
-            "reason_code": reason,
-            "explanation": explanation,
-            "policy_version": POLICY_VERSION,
-            "dry_run": True,
-            "decision_will_be_recorded": False,
-            "action": action,
-            "purpose": purpose,
-            "subject_user_id": str(actor.pk),
-            "dataset_id": str(dataset.pk),
-            "dataset_version_id": str(dataset_version.pk) if dataset_version else None,
-            "checks": [
+        return _base_result(
+            actor=actor,
+            dataset=dataset,
+            action=action,
+            purpose=purpose,
+            dataset_version=dataset_version,
+            allowed=allowed,
+            reason=reason,
+            explanation=explanation,
+            checks=[
                 {"code": "active_tenant_membership", "passed": membership_found},
                 {"code": "role_permitted", "passed": role_permitted},
             ],
-            "candidate_grants": [],
-            "candidate_grants_truncated": False,
-            "_matched_grant": None,
-        }
+        )
 
     if action not in GRANT_REQUIRED:
-        return {
-            "allowed": False,
-            "reason_code": "unknown_action",
-            "explanation": "The requested action is not recognised by this policy version.",
-            "policy_version": POLICY_VERSION,
-            "dry_run": True,
-            "decision_will_be_recorded": False,
-            "action": action,
-            "purpose": purpose,
-            "subject_user_id": str(actor.pk),
-            "dataset_id": str(dataset.pk),
-            "dataset_version_id": str(dataset_version.pk) if dataset_version else None,
-            "checks": [{"code": "known_action", "passed": False}],
-            "candidate_grants": [],
-            "candidate_grants_truncated": False,
-            "_matched_grant": None,
-        }
-
-    grants = list(
-        AccessGrant.objects.filter(
-            organization=organization,
+        return _base_result(
+            actor=actor,
             dataset=dataset,
             action=action,
+            purpose=purpose,
+            dataset_version=dataset_version,
+            allowed=False,
+            reason="unknown_action",
+            explanation="The requested action is not recognised by this policy version.",
+            checks=[{"code": "known_action", "passed": False}],
         )
-        .select_related("dataset_version", "subject_user", "subject_organization")
-        .prefetch_related("events")
-        .order_by("-created_at")[: MAX_SIMULATION_GRANTS + 1]
+
+    action_grants = AccessGrant.objects.filter(
+        organization=organization,
+        dataset=dataset,
+        action=action,
     )
-    truncated = len(grants) > MAX_SIMULATION_GRANTS
-    grants = grants[:MAX_SIMULATION_GRANTS]
+    purpose_grants = action_grants.filter(purpose=purpose)
+
+    subject_match = (
+        Q(subject_user=actor)
+        | Q(
+            subject_organization__memberships__user=actor,
+            subject_organization__memberships__is_active=True,
+        )
+    )
+    subject_grants = purpose_grants.filter(subject_match).distinct()
+
+    if dataset_version is None:
+        version_grants = subject_grants.filter(dataset_version__isnull=True)
+    else:
+        version_grants = subject_grants.filter(
+            Q(dataset_version__isnull=True) | Q(dataset_version=dataset_version)
+        )
+    version_grants = version_grants.distinct()
+
+    latest_event_type = Subquery(
+        GrantEvent.objects.filter(grant_id=OuterRef("pk"))
+        .order_by("-created_at", "-id")
+        .values("event_type")[:1]
+    )
+    now = timezone.now()
+    active_grants = (
+        version_grants.annotate(_latest_event_type=latest_event_type)
+        .filter(_latest_event_type=GrantEvent.EventType.APPROVED, starts_at__lte=now)
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+        .order_by("-created_at", "-id")
+    )
+    matched_grant = active_grants.first()
+
+    has_action_grant = action_grants.exists()
+    has_purpose_grant = purpose_grants.exists()
+    has_subject_match = subject_grants.exists()
+    has_version_match = version_grants.exists()
+    allowed = matched_grant is not None
+
+    if allowed:
+        reason = "active_grant"
+        explanation = "An active grant matches this subject, action, purpose, and dataset version scope."
+    elif not has_action_grant:
+        reason = "matching_active_grant_required"
+        explanation = "No grant for this action exists on this dataset."
+    elif not has_purpose_grant:
+        reason = "matching_active_grant_required"
+        explanation = "A grant exists for this action, but none authorises the requested purpose."
+    elif not has_subject_match:
+        reason = "matching_active_grant_required"
+        explanation = "No grant for this purpose covers the selected user or an organisation the user belongs to."
+    elif not has_version_match:
+        reason = "matching_active_grant_required"
+        explanation = "The available grant does not cover the selected dataset version."
+    else:
+        reason = "matching_active_grant_required"
+        explanation = "A grant matches the requested scope but is pending, rejected, revoked, scheduled, or expired."
+
+    # Candidate diagnostics are deliberately bounded. The full authorization
+    # decision above is independent of this display limit.
+    diagnostic_queryset = action_grants.select_related(
+        "dataset_version", "subject_user", "subject_organization"
+    ).prefetch_related(
+        Prefetch(
+            "events",
+            queryset=GrantEvent.objects.order_by("-created_at", "-id"),
+        )
+    ).order_by("-created_at", "-id")
+
+    candidate_count = diagnostic_queryset.count()
+    diagnostic_grants = list(diagnostic_queryset[:MAX_SIMULATION_GRANTS])
+    truncated = candidate_count > MAX_SIMULATION_GRANTS
+
+    # Ensure a valid matching grant is visible even if it is older than the
+    # bounded diagnostic window. This does not expose its evidence or basis.
+    if matched_grant and all(item.pk != matched_grant.pk for item in diagnostic_grants):
+        if len(diagnostic_grants) >= MAX_SIMULATION_GRANTS:
+            diagnostic_grants[-1] = matched_grant
+        else:
+            diagnostic_grants.append(matched_grant)
 
     evaluated = []
-    matched_grant = None
-    for grant in grants:
+    for grant in diagnostic_grants:
         purpose_match = grant.purpose == purpose
         if grant.subject_user_id:
-            subject_match = grant.subject_user_id == actor.pk
+            subject_match_for_grant = grant.subject_user_id == actor.pk
         else:
-            subject_match = Membership.objects.filter(
+            subject_match_for_grant = Membership.objects.filter(
                 organization_id=grant.subject_organization_id,
                 user=actor,
                 is_active=True,
             ).exists()
 
-        version_match = (
+        version_match_for_grant = (
             grant.dataset_version_id is None
             or (
                 dataset_version is not None
@@ -144,14 +224,13 @@ def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
         blockers = []
         if not purpose_match:
             blockers.append("purpose_mismatch")
-        if not subject_match:
+        if not subject_match_for_grant:
             blockers.append("subject_mismatch")
-        if not version_match:
+        if not version_match_for_grant:
             blockers.append("version_scope_mismatch")
         if not status_match:
             blockers.append(f"grant_{lifecycle_status}")
 
-        eligible = not blockers
         evaluated.append({
             "grant_id": str(grant.pk),
             "purpose": grant.purpose,
@@ -159,94 +238,41 @@ def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
             "lifecycle_status": lifecycle_status,
             "matches": {
                 "purpose": purpose_match,
-                "subject": subject_match,
-                "version": version_match,
+                "subject": subject_match_for_grant,
+                "version": version_match_for_grant,
                 "active": status_match,
             },
-            "eligible": eligible,
+            "eligible": not blockers,
             "blocked_by": blockers,
         })
-        if eligible and matched_grant is None:
-            matched_grant = grant
 
-    allowed = matched_grant is not None
-    matching_purpose = any(item["matches"]["purpose"] for item in evaluated)
-    matching_subject = any(
-        item["matches"]["purpose"] and item["matches"]["subject"]
-        for item in evaluated
-    )
-    matching_version = any(
-        item["matches"]["purpose"]
-        and item["matches"]["subject"]
-        and item["matches"]["version"]
-        for item in evaluated
-    )
-    matching_active_scope = any(
-        item["matches"]["purpose"]
-        and item["matches"]["subject"]
-        and item["matches"]["version"]
-        and item["matches"]["active"]
-        for item in evaluated
-    )
-
-    if allowed:
-        reason = "active_grant"
-        explanation = "An active grant matches this subject, action, purpose, and dataset version scope."
-    elif not evaluated:
-        reason = "matching_active_grant_required"
-        explanation = "No grant for this action exists on this dataset."
-    elif not matching_purpose:
-        reason = "matching_active_grant_required"
-        explanation = "A grant exists for this action, but none authorises the requested purpose."
-    elif not matching_subject:
-        reason = "matching_active_grant_required"
-        explanation = "No grant for this purpose covers the selected user or an organisation the user belongs to."
-    elif not matching_version:
-        reason = "matching_active_grant_required"
-        explanation = "The available grant does not cover the selected dataset version."
-    elif not matching_active_scope:
-        statuses = sorted({
-            item["lifecycle_status"]
-            for item in evaluated
-            if item["matches"]["purpose"]
-            and item["matches"]["subject"]
-            and item["matches"]["version"]
-        })
-        explanation = "A grant matches the requested scope but is not active: " + ", ".join(statuses) + "."
-        reason = "matching_active_grant_required"
-    else:
-        reason = "matching_active_grant_required"
-        explanation = "No active grant satisfies every required policy condition."
-
-    return {
-        "allowed": allowed,
-        "reason_code": reason,
-        "explanation": explanation,
-        "policy_version": POLICY_VERSION,
-        "dry_run": True,
-        "decision_will_be_recorded": False,
-        "action": action,
-        "purpose": purpose,
-        "subject_user_id": str(actor.pk),
-        "dataset_id": str(dataset.pk),
-        "dataset_version_id": str(dataset_version.pk) if dataset_version else None,
-        "checks": [
-            {"code": "grant_for_action_found", "passed": bool(evaluated)},
-            {"code": "purpose_match_found", "passed": matching_purpose},
-            {"code": "subject_match_found", "passed": matching_subject},
-            {"code": "version_scope_match_found", "passed": matching_version},
-            {"code": "active_grant_found", "passed": matching_active_scope},
+    return _base_result(
+        actor=actor,
+        dataset=dataset,
+        action=action,
+        purpose=purpose,
+        dataset_version=dataset_version,
+        allowed=allowed,
+        reason=reason,
+        explanation=explanation,
+        checks=[
+            {"code": "grant_for_action_found", "passed": has_action_grant},
+            {"code": "purpose_match_found", "passed": has_purpose_grant},
+            {"code": "subject_match_found", "passed": has_subject_match},
+            {"code": "version_scope_match_found", "passed": has_version_match},
+            {"code": "active_grant_found", "passed": allowed},
         ],
-        "candidate_grants": evaluated,
-        "candidate_grants_truncated": truncated,
-        "_matched_grant": matched_grant,
-    }
+        candidates=evaluated,
+        truncated=truncated,
+        matched_grant=matched_grant,
+        candidate_count=candidate_count,
+    )
 
 
 def evaluate_access(*, actor, dataset, action, purpose, dataset_version=None, request=None):
     """
     Persist an authorization decision using the same evaluator as simulation.
-    This function should be called at the protected operation's execution point.
+    Protected operations must call this at their execution point.
     """
     preview = simulate_access(
         actor=actor,
