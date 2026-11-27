@@ -41,6 +41,7 @@ class EngineTests(TestCase):
   self.allow_purpose(AccessGrant.Purpose.QUALITY)
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.INSUFFICIENT)
  def test_quarantined_artifact_blocks(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
   self.artifact("quarantined","pending")
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.BLOCKED)
  def test_clean_artifact_without_inspection_insufficient(self):
@@ -54,6 +55,7 @@ class EngineTests(TestCase):
   a=self.artifact();self.completed_run(a)
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.ELIGIBLE)
  def test_critical_finding_blocks(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
   a=self.artifact();r=self.completed_run(a)
   Finding.objects.create(run=r,code="critical",category="security",severity="critical",title="Critical",description="Test finding")
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.BLOCKED)
@@ -90,6 +92,12 @@ class APIAndSnapshotTests(TestCase):
   self.ds=Dataset.objects.create(organization=self.org,name="Dataset",created_by=self.user)
   self.version=DatasetVersion.objects.create(dataset=self.ds,version_number=1,created_by=self.user)
   self.client=APIClient();self.client.force_authenticate(self.user)
+  approver=User.objects.create_user(username="api-approver")
+  Membership.objects.create(organization=self.org,user=approver,role="admin")
+  evidence=EvidenceItem.objects.create(organization=self.org,dataset=self.ds,kind="agreement_reference",title="Permission",created_by=self.user)
+  grant=AccessGrant.objects.create(organization=self.org,dataset=self.ds,subject_user=self.user,action=AccessGrant.Action.DATA_READ,purpose=AccessGrant.Purpose.QUALITY,basis="Test grant",evidence_item=evidence,grantor=self.user)
+  from apps.policy.models import GrantEvent
+  GrantEvent.objects.create(grant=grant,event_type="approved",actor=approver,reason="Approval")
   self.url=f"/api/v1/datasets/{self.ds.pk}/versions/{self.version.pk}/readiness-assessments/"
  def test_create_and_get_snapshot(self):
   r=self.client.post(self.url,{"purpose":"internal_quality_review","declared_context":{"description":"qa"}},format="json")
