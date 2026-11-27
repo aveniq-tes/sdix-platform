@@ -47,7 +47,7 @@ def _base_result(*, actor, dataset, action, purpose, dataset_version, allowed, r
     }
 
 
-def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
+def simulate_access(*, actor, dataset, action, purpose, dataset_version=None, excluded_grant_ids=None, hypothetical_grant=None):
     """
     Preview policy conditions without creating a PolicyDecision.
 
@@ -119,6 +119,8 @@ def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
         dataset=dataset,
         action=action,
     )
+    if excluded_grant_ids:
+        action_grants = action_grants.exclude(pk__in=excluded_grant_ids)
     purpose_grants = action_grants.filter(purpose=purpose)
 
     subject_match = (
@@ -156,11 +158,30 @@ def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
     has_purpose_grant = purpose_grants.exists()
     has_subject_match = subject_grants.exists()
     has_version_match = version_grants.exists()
-    allowed = matched_grant is not None
+    hypothetical_matches = bool(
+        hypothetical_grant
+        and hypothetical_grant.get("subject_user_id") == actor.pk
+        and hypothetical_grant.get("action") == action
+        and hypothetical_grant.get("purpose") == purpose
+        and (
+            hypothetical_grant.get("dataset_version_id") is None
+            or hypothetical_grant.get("dataset_version_id") == (dataset_version.pk if dataset_version else None)
+        )
+        and hypothetical_grant.get("starts_at", now) <= now
+        and (
+            hypothetical_grant.get("expires_at") is None
+            or hypothetical_grant.get("expires_at") > now
+        )
+    )
+    allowed = matched_grant is not None or hypothetical_matches
 
-    if allowed:
+    if matched_grant is not None:
         reason = "active_grant"
         explanation = "An active grant matches this subject, action, purpose, and dataset version scope."
+    elif hypothetical_matches:
+        reason = "hypothetical_grant_matches"
+        explanation = "The proposed grant would authorize this request if it were created, approved, and active."
+
     elif not has_action_grant:
         reason = "matching_active_grant_required"
         explanation = "No grant for this action exists on this dataset."
@@ -260,7 +281,8 @@ def simulate_access(*, actor, dataset, action, purpose, dataset_version=None):
             {"code": "purpose_match_found", "passed": has_purpose_grant},
             {"code": "subject_match_found", "passed": has_subject_match},
             {"code": "version_scope_match_found", "passed": has_version_match},
-            {"code": "active_grant_found", "passed": allowed},
+            {"code": "active_grant_found", "passed": matched_grant is not None},
+            {"code": "hypothetical_grant_matches", "passed": hypothetical_matches},
         ],
         candidates=evaluated,
         truncated=truncated,
