@@ -1,6 +1,6 @@
 # OpenLineage Interoperability — SDIX Adapter v0.1
 
-**Status:** Core receiver verified by GitHub Actions (77 tests passed, 27 November 2026). Official-client live integration remains outstanding.
+**Status:** Receiver, official Python client live integration, and coverage report verified by GitHub Actions (87 tests passed, 27 November 2026).
 **Date:** 27 November 2026
 
 ## Design goal
@@ -17,6 +17,7 @@ OpenLineage models events, jobs, runs, datasets, and facets. Run lifecycle event
 - POST /api/v1/organizations/{organization_id}/lineage/dataset-mappings/ — owner/admin mapping of an observed external dataset namespace+name to an SDIX dataset and optional exact version. Required scope for API keys: lineage.map.
 - GET /api/v1/organizations/{organization_id}/lineage/dataset-mappings/ — mapped nodes.
 - GET /api/v1/datasets/{dataset_id}/lineage/ — lineage observations for mapped external datasets. Required scope: lineage.read.
+- GET /api/v1/organizations/{organization_id}/lineage/coverage/ — mapping coverage, unlinked external datasets, incomplete runs, and mapping/version inconsistencies. Required scope: lineage.read.
 
 For session authentication, organisation-specific event ingestion uses X-SDIX-Organization-ID. API keys are organisation-bound; the dataset lineage endpoint additionally checks that the target dataset belongs to the key's organisation.
 
@@ -38,9 +39,16 @@ OpenLineage external dataset identity is the namespace/name pair. SDIX nodes are
 
 Mappings are declarations, not cryptographic proof that an external system's data is identical to an SDIX artifact. A future connector can compare content hashes or trusted storage identifiers.
 
+## Official client integration test
+
+CI runs a network-backed Django LiveServer test using the official `openlineage-python` client. The test creates a tenant-scoped API key, emits START and COMPLETE lifecycle events over HTTP, and verifies both events and external dataset nodes persisted by SDIX. This is an interoperability smoke test, not certification of every OpenLineage transport, event version, or facet type.
+
+## Coverage intelligence
+
+The organisation coverage endpoint reports node and observation mapping coverage, unlinked external dataset identities, runs missing START or terminal events, runs without input/output dataset observations, and mappings pinned to a version older than the dataset's latest version. It provides recommendations; it does not infer that every pipeline has been instrumented.
+
 ## Current limitations
 
-- No live official-client integration test yet; unit/API tests exercise event JSON.
 - Mapping is manual; no heuristic matching is enabled.
 - The first receiver stores job/run/event metadata and observations, not full execution logs or raw facet values.
 - Event history currently exposes a bounded page rather than full pagination.

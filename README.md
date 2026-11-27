@@ -2,7 +2,7 @@
 
 Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, administrator policy simulation, Dataset Readiness Assessment Engine, OpenLineage ingestion/mapping, and policy-change impact simulator are committed. GitHub Actions verified 85 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification and live OpenLineage client integration remain outstanding.
+**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, administrator policy simulation, Dataset Readiness Assessment Engine, OpenLineage ingestion/mapping, official Python-client interoperability, lineage coverage intelligence, Trust Passport readiness/lineage integration, and policy-change impact simulator are committed. GitHub Actions verified 87 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification remains outstanding.
 
 ## Principles
 - Security/privacy by default; tenant boundaries enforced server-side.
@@ -26,6 +26,7 @@ Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence
 - backend/apps/inspection: bounded CSV/JSON inspection, findings and review API
 - backend/apps/passport: versioned evidence-backed Trust Passport snapshots
 - backend/apps/readiness: deterministic purpose-specific readiness assessment snapshots
+- backend/apps/lineage: OpenLineage receiver, explicit dataset mapping, and coverage intelligence
 - docs: architecture decisions, competitive research, and roadmap
 
 ## Development
@@ -41,6 +42,8 @@ In another terminal, start ClamAV and scan quarantine:
 
     docker compose up -d clamav
     python backend/manage.py scan_quarantine --once
+
+Lineage coverage report: GET /api/v1/organizations/{organization_id}/lineage/coverage/ (scope `lineage.read`).
 
 Health endpoint: /health/. Evidence APIs: POST /api/v1/organizations/{organization_id}/claims/, POST /api/v1/claims/{claim_id}/evidence/, and POST /api/v1/claims/{claim_id}/assessments/. Claims/evidence are append-only; verified status requires a non-self human reviewer. Registry routes are documented in docs/architecture/tenant-and-registry.md. Policy grant, decision, policy simulation, and policy-change impact routes are documented in docs/architecture/rights-policy.md. Policy change preflight: POST /api/v1/organizations/{organization_id}/policy-change-simulations/ (scope policy.change.simulate) with operation=grant or revoke. It reports before/after access impact without creating grants or lifecycle events. GET the same endpoint for recent history and GET /api/v1/policy-change-simulations/{id}/ for an immutable result. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined until a ClamAV scan runs. No artifact download endpoint exists. Scanner tests mock the protocol; live ClamAV integration is not yet verified. Inspection runs are synchronous and limited to 20 MiB / 25,000 records. Passport snapshots are organisation-only.
 

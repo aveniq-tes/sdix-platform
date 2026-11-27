@@ -10,6 +10,8 @@ Provide a version-bound, evidence-linked summary of what SDIX has recorded and i
 - Intake/security state and scanner name/version/outcome; scanner-clean is not a guarantee.
 - Inspection run summary, findings by severity/category, and review state.
 - Rights grants summarized by action, purpose, scope, and lifecycle; do not disclose grantee identity or confidential agreement content.
+- Purpose-specific readiness assessment history (outcome, assessment engine/profile versions, checksum, snapshot and subject reference).
+- Mapped OpenLineage external dataset nodes and bounded recent event/run observations; organisation-level unmapped nodes are surfaced as context.
 - Transformation/lineage and audit event references when available.
 - Known limitations, missing evidence, unresolved disputes, and review timestamps.
 
@@ -31,4 +33,4 @@ Initial visibility is organisation-restricted only. Public or marketplace disclo
 
 
 ## Implementation status
-The first Passport snapshot service/API is implemented. Snapshots are organisation-restricted, immutable, revisioned per dataset version, and integrity-checked using canonical JSON SHA-256. They include version metadata, intake/scanner state, inspection summaries and findings, claims/evidence links, rights grant state, recent audit history, and explicit limitations. No public disclosure or composite score is enabled. Tests are authored but not run.
+The Passport snapshot service/API is implemented. Snapshots are organisation-restricted, immutable, revisioned per dataset version, and integrity-checked using canonical JSON SHA-256. They include version metadata, intake/scanner state, inspection summaries and findings, claims/evidence links, rights grant state, purpose-specific readiness assessment snapshots, mapped lineage observations and bounded unmapped lineage context, recent audit history, and explicit limitations. CI tests verify snapshot content and checksum. No public disclosure or composite score is enabled.
