@@ -78,12 +78,23 @@
 - [x] Immutable, checksummed assessment snapshots
 - [x] Tenant-scoped API and regression tests
 
-## Milestone 7 — Agent governance
+## Milestone 7 — OpenLineage interoperability
+- [x] OpenLineage event schema-compatible ingestion (START/RUNNING/COMPLETE/FAIL/ABORT/OTHER)
+- [x] Tenant-bound API-key ingestion and scoped permissions
+- [x] Idempotent event hashing
+- [x] Job/run/event and external dataset observation records
+- [x] Facet value redaction (names and hashes only)
+- [x] Owner/admin external-to-SDIX dataset mapping with append-only history
+- [x] Tenant-scoped lineage query API and regression tests
+- [ ] Integration test using the official Python client against a live endpoint
+- [ ] Automated mapping suggestions and lineage coverage report
+
+## Milestone 8 — Agent governance
 - [ ] Task contracts, tool allow-list, execution limits
 - [ ] Policy checks per tool action
 - [ ] Prompt-injection-resistant content handling
 
-## Milestone 8 — Trust Passport
+## Milestone 9 — Trust Passport
 - [x] Immutable version-bound snapshot model
 - [x] Canonical JSON SHA-256 integrity digest
 - [x] Claims, evidence, rights, inspection, security, and audit summaries
@@ -91,10 +102,10 @@
 - [ ] Disclosure controls and approved public redaction workflow
 - [ ] Signature/export verification
 
-## Milestone 9 — Data exchange
+## Milestone 10 — Data exchange
 - [ ] Discovery, rights-aware listing, request/approval, fulfillment
 
-## Milestone 10 — Production readiness
+## Milestone 11 — Production readiness
 - [ ] PostgreSQL and production private object storage
 - [ ] Deployment automation, observability, rate limits
 - [ ] Security review and incident process

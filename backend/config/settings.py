@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     "apps.passport",
     "apps.authn",
     "apps.readiness",
+    "apps.lineage",
 ]
 
 MIDDLEWARE = [
