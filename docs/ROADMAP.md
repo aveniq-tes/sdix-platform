@@ -4,8 +4,7 @@
 - [x] Repository baseline, Django scaffold, health endpoint
 - [x] CI workflow authored
 - [ ] Codespaces verification
-- [x] CI dependency, Django, migration, and test checks passed in GitHub Actions (2026-11-27)
-- [ ] Local Codespaces test run confirmed
+- [ ] CI run verified
 
 ## Milestone 1 — Tenant and dataset registry
 - [x] Organisation and membership models
@@ -17,6 +16,7 @@
 - [x] API-key authentication and scope enforcement implementation
 - [x] API-key issue/revoke/expiry lifecycle
 - [x] API-key tests authored
+- [ ] Tests executed in Codespaces
 - [ ] Security review
 
 ## Milestone 2 — Secure intake
@@ -28,6 +28,7 @@
 - [x] ClamAV stream scanner adapter and quarantine worker
 - [x] Stale scan recovery and fail-closed handling
 - [x] Scanner and intake tests authored
+- [ ] Runtime verification
 - [ ] Live ClamAV integration verified
 - [ ] Duplicate detection
 - [ ] Sandboxed parsers/resource isolation
@@ -39,6 +40,8 @@
 - [x] Human-only verification and no self-verification rule
 - [x] Tenant-scoped claim/evidence/review APIs
 - [x] HTTPS-only external references (no fetching)
+- [x] Evidence API tests authored
+- [ ] Runtime verification and security review
 - [ ] Evidence disclosure policies and file attachments
 - [ ] Integrity metadata
 - [x] Append-oriented audit events (API/model layer)
@@ -51,11 +54,9 @@
 - [x] Central default-deny policy evaluation service
 - [x] Baseline tenant role decisions and sensitive-action grants
 - [x] Policy decision records and audit events
-- [x] Stable policy reason codes and human-readable decision explanations
-- [x] Administrator-only dry-run policy simulation with candidate-grant diagnostics
-- [x] Policy simulation audit event and API-key scope
+- [x] Policy API tests authored
+- [ ] Runtime verification and security review
 - [ ] Integrate PEP checks into all sensitive data operations
-- [ ] Security review of grant matching and policy simulation
 
 ## Milestone 5 — Inspection engine
 - [x] Run lifecycle and tenant-scoped API
@@ -64,9 +65,10 @@
 - [x] Missingness, duplicates, type mix, numeric summaries/outliers
 - [x] Email/phone pattern findings with raw values redacted
 - [x] Finding locators and append-only review events
+- [x] Inspection tests authored
+- [ ] Runtime verification and resource/security review
 - [ ] Background worker for larger datasets
 - [ ] Additional formats and cross-field checks
-- [ ] Runtime verification and resource/security review
 
 ## Milestone 6 — Agent governance
 - [ ] Task contracts, tool allow-list, execution limits
@@ -78,6 +80,8 @@
 - [x] Canonical JSON SHA-256 integrity digest
 - [x] Claims, evidence, rights, inspection, security, and audit summaries
 - [x] Organisation-restricted visibility only
+- [x] Snapshot API and tests authored
+- [ ] Runtime verification
 - [ ] Disclosure controls and approved public redaction workflow
 - [ ] Signature/export verification
 
@@ -85,7 +89,6 @@
 - [ ] Discovery, rights-aware listing, request/approval, fulfillment
 
 ## Milestone 9 — Production readiness
-- [ ] PostgreSQL and production private object storage
 - [ ] Deployment automation, observability, rate limits
 - [ ] Security review and incident process
 - [ ] Billing after core reliability

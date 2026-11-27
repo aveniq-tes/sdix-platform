@@ -1,4 +1,4 @@
-# Rights & Policy Enforcement Engine — Design v0.3
+# Rights & Policy Enforcement Engine — Design v0.2
 
 ## Principle
 Having access to a dataset does not grant every possible use. The platform evaluates a specific subject, dataset/version, action, purpose, and context. Unknown, conflicting, missing, expired, or revoked permissions fail closed.
@@ -34,41 +34,15 @@ Grant and approval/revocation events are append-only. Effective state is derived
 4. Auditor: read/review only; no dataset write or grant administration.
 5. High-impact use (training, fine-tuning, redistribution, publication, external sharing, download): require a matching active grant with exact action and purpose and applicable dataset/version scope.
 6. No grant, wrong purpose, wrong version, expired grant, revoked grant, or ambiguous scope: deny.
-7. Every real decision is recorded with policy version, subject, resource/version, action, purpose, result, reason code, explanation, matching grant reference if any, and request/task correlation.
-8. Policy decisions must be checked at execution time, not only when a task is queued.
+7. Every decision is recorded with policy version, subject, resource/version, action, purpose, result, reason code, matching grant reference if any, and request/task correlation.
+8. Policy decisions are checked at execution time, not only when a task is queued.
 
-## Explainability and simulation
-
-Policy responses use stable reason codes plus a human-readable explanation. The policy simulator is an administrative preview, not an authorization decision and not a substitute for the execution-time check.
-
-Endpoint:
-- POST /api/v1/datasets/{dataset_id}/policy-simulations/
-
-Request fields:
-- subject_user: active user UUID to evaluate
-- action: registered action
-- purpose: registered purpose
-- dataset_version: optional version UUID belonging to the selected dataset
-
-Access:
-- Only active dataset-organisation owners and admins may simulate.
-- API keys require the policy.simulate scope.
-- Simulation activity is recorded in the organisation audit log.
-- The response does not disclose grant basis text or evidence contents.
-
-Response includes:
-- allowed and stable reason_code
-- human-readable explanation
-- policy_version
-- dry_run=true and decision_will_be_recorded=false
-- summary checks and bounded candidate-grant diagnostics
-- grant lifecycle status, purpose/subject/version match flags, and blockers
-- a truncation flag if the diagnostic candidate list exceeds its maximum size
-
-The simulator does not create PolicyDecision records or issue permissions. The protected operation must call the real evaluator again when it executes, because grants can change after preview.
+## Decision response
+Return allowed/denied, stable reason code, policy version, evaluation time, matching grant ID if any, and obligations/restrictions. Do not expose sensitive grant or evidence content to unauthorized callers.
 
 ## MVP boundary
-Implement policy service and grant/decision models first; integrate PEP checks into dataset download/train/publish only when those operations exist. Avoid pretending that a grant proves lawful rights or that the platform is a legal compliance certification service.
+Implement policy service and grant/decision models first; integrate API endpoints for dataset download/train/publish only when those operations exist. Avoid pretending that a grant proves lawful rights or that the platform is a legal compliance certification service.
+
 
 ## Implementation status
-The policy app implements grant creation, lifecycle history, a central default-deny evaluator, persistent authorization decisions, and an administrator-only dry-run simulator. The simulator explains purpose, subject, version, and lifecycle mismatches without creating authorization decision records. Real sensitive operations are not yet integrated because download, training, publication, and exchange operations do not exist. Tests are authored and must pass in CI and Codespaces before this milestone is considered verified.
+The policy app currently implements grant creation, lifecycle history, a centralized default-deny evaluator, and a policy-check API. Sensitive action grants are exact action/purpose and version scoped. Grant approval requires evidence and a second owner/admin (the grantor cannot approve their own grant). Decisions are recorded. These endpoints are not yet wired into any download, training, publication, or exchange operation because those operations do not exist. Tests are authored, not run.
