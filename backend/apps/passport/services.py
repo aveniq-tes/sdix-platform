@@ -62,7 +62,7 @@ def build_passport(version):
     mapped_lineage=[]
     for node in LineageDatasetNode.objects.filter(organization=dataset.organization,mapped_dataset=dataset).order_by('namespace','name'):
         observations=node.observations.select_related('event').order_by('-event__event_time')
-        mapped_lineage.append({'namespace':node.namespace,'name':node.name,'mapped_version_id':str(node.mapped_version_id) if node.mapped_version_id else None,'observation_count':observations.count(),'recent_observations':[{'event_id':str(o.event_id),'run_id':str(o.event.run_id),'job_namespace':o.event.job_namespace,'job_name':o.event.job_name,'event_type':o.event.event_type,'event_time':o.event.event_time.isoformat(),'direction':o.direction} for o in observations[:100]})
+        mapped_lineage.append({'namespace':node.namespace,'name':node.name,'mapped_version_id':str(node.mapped_version_id) if node.mapped_version_id else None,'observation_count':observations.count(),'recent_observations':[{'event_id':str(o.event_id),'run_id':str(o.event.run_id),'job_namespace':o.event.job_namespace,'job_name':o.event.job_name,'event_type':o.event.event_type,'event_time':o.event.event_time.isoformat(),'direction':o.direction} for o in observations[:100]]})
     unmapped_lineage=list(LineageDatasetNode.objects.filter(organization=dataset.organization,mapped_dataset__isnull=True).values('namespace','name')[:100])
     content={
         'schema_version':SCHEMA_VERSION,'generated_at':timezone.now().isoformat(),'visibility':'organization',
