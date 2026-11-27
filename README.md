@@ -2,7 +2,7 @@
 
 Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, and an administrator-only policy simulator are committed. GitHub Actions verified 52 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification and live scanner integration remain outstanding.
+**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, administrator policy simulation, and the deterministic Dataset Readiness Assessment Engine are committed. GitHub Actions verified 52 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification and live scanner integration remain outstanding.
 
 ## Principles
 - Security/privacy by default; tenant boundaries enforced server-side.
@@ -43,6 +43,8 @@ In another terminal, start ClamAV and scan quarantine:
     python backend/manage.py scan_quarantine --once
 
 Health endpoint: /health/. Evidence APIs: POST /api/v1/organizations/{organization_id}/claims/, POST /api/v1/claims/{claim_id}/evidence/, and POST /api/v1/claims/{claim_id}/assessments/. Claims/evidence are append-only; verified status requires a non-self human reviewer. Registry routes are documented in docs/architecture/tenant-and-registry.md. Policy grant and decision routes are documented in docs/architecture/rights-policy.md. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined until a ClamAV scan runs. No artifact download endpoint exists. Scanner tests mock the protocol; live ClamAV integration is not yet verified. Inspection runs are synchronous and limited to 20 MiB / 25,000 records. Passport snapshots are organisation-only.
+
+Readiness API: POST /api/v1/datasets/{dataset_id}/versions/{version_id}/readiness-assessments/ with a purpose and optional bounded declared context. GET the same path for history; GET /api/v1/readiness-assessments/{assessment_id}/ for a snapshot. API-key scopes: readiness.create/read. Outcomes are eligible, eligible_with_conditions, requires_human_review, blocked, or insufficient_evidence. Assessment is not authorization.
 
 Policy check: POST /api/v1/datasets/{dataset_id}/policy-checks/. Administrator policy simulation: POST /api/v1/datasets/{dataset_id}/policy-simulations/ with subject_user, action, purpose, and optional dataset_version. Simulation is audit-logged but does not create a PolicyDecision or grant access. Only owners/admins can simulate; API keys require policy.simulate.
 

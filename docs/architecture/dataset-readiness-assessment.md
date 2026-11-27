@@ -1,6 +1,6 @@
 # Dataset Readiness Assessment — Architecture Proposal v0.1
 
-**Status:** Initial implementation committed; CI verification pending.
+**Status:** Implemented v0.1; GitHub Actions verified on 27 November 2026 (68 tests passed).
 **Date:** 27 November 2026
 
 ## 1. Purpose
@@ -65,6 +65,30 @@ No universal trust score and no undifferentiated APPROVED/REJECTED state. Every 
 An immutable assessment snapshot contains dataset/version identity, content hash, intended subject, action, purpose, declared context, profile/engine versions, artifact/scan/inspection/finding identifiers, claim/assessment/evidence identifiers, policy preview and policy version, outcome, check-by-check reasons, creator, and timestamp.
 
 Store a canonical JSON SHA-256 digest. A new assessment is created when source records, policy, profile, or intended-use context changes. Hashing proves snapshot integrity, not truth of source claims.
+
+## 8. Implemented API
+
+- `POST /api/v1/datasets/{dataset_id}/versions/{version_id}/readiness-assessments/`
+- `GET /api/v1/datasets/{dataset_id}/versions/{version_id}/readiness-assessments/`
+- `GET /api/v1/readiness-assessments/{assessment_id}/`
+
+Request JSON example:
+
+```json
+{
+  "purpose": "model_training",
+  "declared_context": {
+    "geography": "Ghana",
+    "population": "Declared target population",
+    "time_period": "2025-2026",
+    "limitations": "Known sampling limitations"
+  }
+}
+```
+
+Allowed context keys: description, geography, time_period, population, sampling_method, limitations, model_family, business_context. Values are strings, up to 500 characters. Context is declarative, not verified.
+
+API-key scopes: `readiness.create` and `readiness.read`.
 
 ## 8. API concept
 
