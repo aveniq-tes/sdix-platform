@@ -1,4 +1,5 @@
 import hashlib,json
+from urllib.parse import urlparse
 from rest_framework import serializers
 from .models import LineageEvent
 EVENTS=[(x,x) for x in LineageEvent.EventType.values]
@@ -9,6 +10,11 @@ class EntitySerializer(serializers.Serializer):
  namespace=serializers.CharField(max_length=255)
  name=serializers.CharField(max_length=512)
  facets=serializers.JSONField(required=False,default=dict)
+ def validate_namespace(self,value):
+  parsed=urlparse(value)
+  if parsed.username or parsed.password:raise serializers.ValidationError("Namespace must not contain embedded credentials.")
+  if parsed.query or parsed.fragment:raise serializers.ValidationError("Namespace must not contain query strings or fragments.")
+  return value
  def validate_facets(self,value):
   if not isinstance(value,dict):raise serializers.ValidationError("Facets must be a JSON object.")
   if len(value)>100:raise serializers.ValidationError("Maximum 100 facet keys.")
@@ -17,9 +23,17 @@ class JobSerializer(serializers.Serializer):
  namespace=serializers.CharField(max_length=255)
  name=serializers.CharField(max_length=255)
  facets=serializers.JSONField(required=False,default=dict)
+ def validate_facets(self,value):
+  if not isinstance(value,dict):raise serializers.ValidationError("Facets must be a JSON object.")
+  if len(value)>100:raise serializers.ValidationError("Maximum 100 facet keys.")
+  return value
 class RunSerializer(serializers.Serializer):
  runId=serializers.UUIDField()
  facets=serializers.JSONField(required=False,default=dict)
+ def validate_facets(self,value):
+  if not isinstance(value,dict):raise serializers.ValidationError("Facets must be a JSON object.")
+  if len(value)>100:raise serializers.ValidationError("Maximum 100 facet keys.")
+  return value
 class OpenLineageEventSerializer(serializers.Serializer):
  eventType=serializers.ChoiceField(choices=EVENTS)
  eventTime=serializers.DateTimeField()

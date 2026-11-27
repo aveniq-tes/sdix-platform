@@ -45,6 +45,13 @@ class OpenLineageIngestTests(TestCase):
   response=self.client.post(self.event_url,self.payload,format="json",HTTP_X_SDIX_ORGANIZATION_ID=str(self.org.pk))
   self.assertEqual(response.status_code,201)
   self.assertEqual(LineageEventDataset.objects.filter(event_id=response.data["event_id"],direction="input").count(),2)
+ def test_endpoint_without_trailing_slash_supported(self):
+  r=self.client.post("/api/v1/lineage",self.payload,format="json",HTTP_X_SDIX_ORGANIZATION_ID=str(self.org.pk))
+  self.assertEqual(r.status_code,201)
+ def test_namespace_credentials_rejected(self):
+  self.payload["inputs"]=[{"namespace":"postgres://user:secret@host/db","name":"table"}]
+  r=self.client.post(self.event_url,self.payload,format="json",HTTP_X_SDIX_ORGANIZATION_ID=str(self.org.pk))
+  self.assertEqual(r.status_code,400)
  def test_invalid_run_uuid_rejected(self):
   self.payload["run"]["runId"]="not-a-uuid"
   response=self.client.post(self.event_url,self.payload,format="json",HTTP_X_SDIX_ORGANIZATION_ID=str(self.org.pk))
