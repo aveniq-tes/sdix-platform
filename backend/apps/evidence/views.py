@@ -55,7 +55,12 @@ class ClaimEvidenceListCreateView(generics.ListCreateAPIView):
     def get_claim(self): return get_claim_for_user(self.request,self.kwargs['claim_id'])
     def get_queryset(self):
         claim=self.get_claim()
-        return ClaimEvidenceLink.objects.filter(claim=claim).select_related('evidence','created_by','evidence__created_by')
+        return (
+            ClaimEvidenceLink.objects
+            .filter(claim=claim)
+            .select_related('evidence', 'created_by', 'evidence__created_by')
+            .order_by('-created_at', '-id')
+        )
     def get_serializer_context(self):
         context=super().get_serializer_context(); context['claim']=self.get_claim(); return context
     @transaction.atomic
