@@ -4,6 +4,7 @@ from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
 
+from apps.audit.services import record_event
 from apps.intake.models import ArtifactScanOutboxEvent
 from apps.intake.management.commands.scan_quarantine import (
     process_artifact,
@@ -22,10 +23,11 @@ def scan_quarantine_artifact_task(artifact_id):
 
 
 def _record_dispatch_failure(event_id, exc):
-    """Persist retry state after a broker failure, outside the publish transaction."""
+    """Persist retry state and an audit event after broker publication fails."""
     with transaction.atomic():
         event = (
             ArtifactScanOutboxEvent.objects.select_for_update()
+            .select_related("artifact__dataset_version__dataset")
             .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
             .first()
         )
@@ -41,6 +43,7 @@ def _record_dispatch_failure(event_id, exc):
         if event.attempts >= OUTBOX_MAX_ATTEMPTS:
             event.status = ArtifactScanOutboxEvent.Status.DEAD
             outcome = "dead"
+            audit_type = "artifact.scan.dispatch_dead_lettered"
         else:
             delay = min(
                 OUTBOX_BASE_DELAY_SECONDS * (2 ** (event.attempts - 1)),
@@ -48,9 +51,24 @@ def _record_dispatch_failure(event_id, exc):
             )
             event.next_attempt_at = timezone.now() + timedelta(seconds=delay)
             outcome = "retried"
-        event.save(update_fields=[
-            "attempts", "last_error", "status", "next_attempt_at"
-        ])
+            audit_type = "artifact.scan.dispatch_retry_scheduled"
+
+        event.save(
+            update_fields=[
+                "attempts",
+                "last_error",
+                "status",
+                "next_attempt_at",
+            ]
+        )
+        record_event(
+            organization=event.artifact.dataset_version.dataset.organization,
+            actor=None,
+            event_type=audit_type,
+            target_type="artifact",
+            target_id=event.artifact_id,
+            metadata={"status": outcome},
+        )
         return outcome
 
 
@@ -74,6 +92,7 @@ def _publish_scan_event(event_id, artifact_id):
     with transaction.atomic():
         event = (
             ArtifactScanOutboxEvent.objects.select_for_update()
+            .select_related("artifact__dataset_version__dataset")
             .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
             .first()
         )
@@ -83,6 +102,14 @@ def _publish_scan_event(event_id, artifact_id):
         event.published_at = timezone.now()
         event.last_error = ""
         event.save(update_fields=["status", "published_at", "last_error"])
+        record_event(
+            organization=event.artifact.dataset_version.dataset.organization,
+            actor=None,
+            event_type="artifact.scan.dispatched",
+            target_type="artifact",
+            target_id=event.artifact_id,
+            metadata={"status": "published"},
+        )
     return "published"
 
 
