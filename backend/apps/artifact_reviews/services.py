@@ -12,7 +12,8 @@ def create_review(*,organization,actor,quarantine_reference,manifest,report):
     if not actor or not actor.is_authenticated: raise PermissionDenied("Authenticated actor required.")
     digest=manifest.get("manifest_sha256") if isinstance(manifest,dict) else None
     if not isinstance(digest,str) or len(digest)!=64: raise ValidationError("Verified manifest digest required.")
-    if not isinstance(report,dict) or report.get("manifest_sha256")!=digest: raise ValidationError("Inspection report must be bound to the same manifest digest.")\n    pending=report.get("approval_allowed") is True and report.get("status")=="eligible_for_human_review"
+    if not isinstance(report,dict) or report.get("manifest_sha256")!=digest: raise ValidationError("Inspection report must be bound to the same manifest digest.")
+    pending=report.get("approval_allowed") is True and report.get("status")=="eligible_for_human_review"
     status=ArtifactReview.Status.REVIEW_PENDING if pending else ArtifactReview.Status.BLOCKED
     review=ArtifactReview.objects.create(organization=organization,created_by=actor,quarantine_reference=quarantine_reference,manifest_sha256=digest,manifest_snapshot=manifest,inspection_report=report,status=status)
     ArtifactReviewEvent.objects.create(review=review,actor=actor,event_type="intake",to_status=status,reason="Persisted from trusted inspection report.",manifest_sha256=digest,metadata={"gate_status":report.get("status","unknown")})
