@@ -4,6 +4,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 from apps.organizations.models import Membership,Organization
 from apps.datasets.models import Dataset
+from apps.authn.services import create_api_key
 from .models import Claim,ClaimAssessment,EvidenceItem
 
 User=get_user_model()
@@ -63,3 +64,149 @@ class EvidenceAPITests(TestCase):
   claim=Claim.objects.create(organization=self.org,dataset=self.dataset,category='rights',statement='Rights declaration.',created_by=self.owner)
   response=self.client.post(f'/api/v1/claims/{claim.pk}/evidence/',{'kind':'external_reference','title':'External page','source_uri':'http://example.com','relation':'context'},format='json')
   self.assertEqual(response.status_code,400)
+
+
+
+class EvidenceTenantSecurityTests(TestCase):
+ def setUp(self):
+  self.client=APIClient()
+
+  self.alpha=User.objects.create_user(
+   username='evidence-alpha',
+   password='Strong-password-123'
+  )
+
+  self.beta=User.objects.create_user(
+   username='evidence-beta',
+   password='Strong-password-123'
+  )
+
+  self.org_a=Organization.objects.create(
+   name='Alpha Evidence Org',
+   slug='alpha-evidence'
+  )
+
+  self.org_b=Organization.objects.create(
+   name='Beta Evidence Org',
+   slug='beta-evidence'
+  )
+
+  Membership.objects.create(
+   organization=self.org_a,
+   user=self.alpha,
+   role='owner'
+  )
+
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.beta,
+   role='owner'
+  )
+
+  self.dataset_b=Dataset.objects.create(
+   organization=self.org_b,
+   name='Beta private dataset',
+   created_by=self.beta
+  )
+
+  self.claim_b=Claim.objects.create(
+   organization=self.org_b,
+   dataset=self.dataset_b,
+   category='origin',
+   statement='Private Beta claim',
+   created_by=self.beta
+  )
+
+ def test_api_key_cannot_list_claims_from_another_organization(self):
+
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.alpha,
+   role='member'
+  )
+
+  key,token=create_api_key(
+   organization=self.org_a,
+   user=self.alpha,
+   name='Alpha Evidence Key',
+   scopes=['claims.read']
+  )
+
+  self.client.credentials(
+   HTTP_AUTHORIZATION=f'Bearer {token}'
+  )
+
+  response=self.client.get(
+   f'/api/v1/organizations/{self.org_b.pk}/claims/'
+  )
+
+  self.assertEqual(response.status_code,404)
+
+ def test_api_key_cannot_create_claim_in_another_organization(self):
+  from apps.authn.services import create_api_key
+
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.alpha,
+   role='member'
+  )
+
+  key,token=create_api_key(
+   organization=self.org_a,
+   user=self.alpha,
+   name='Alpha Evidence Write Key',
+   scopes=['claims.write']
+  )
+
+  self.client.credentials(
+   HTTP_AUTHORIZATION=f'Bearer {token}'
+  )
+
+  response=self.client.post(
+   f'/api/v1/organizations/{self.org_b.pk}/claims/',
+   {
+    'dataset':str(self.dataset_b.pk),
+    'category':'origin',
+    'statement':'Unauthorized cross-tenant claim',
+   },
+   format='json'
+  )
+
+  self.assertEqual(response.status_code,404)
+
+
+ def test_api_key_cannot_read_foreign_claim_evidence_or_assessments(self):
+  from apps.authn.services import create_api_key
+
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.alpha,
+   role='member'
+  )
+
+  key,token=create_api_key(
+   organization=self.org_a,
+   user=self.alpha,
+   name='Alpha Evidence Read Key',
+   scopes=['claims.read']
+  )
+
+  self.client.credentials(
+   HTTP_AUTHORIZATION=f'Bearer {token}'
+  )
+
+  detail=self.client.get(
+   f'/api/v1/claims/{self.claim_b.pk}/'
+  )
+
+  evidence=self.client.get(
+   f'/api/v1/claims/{self.claim_b.pk}/evidence/'
+  )
+
+  assessments=self.client.get(
+   f'/api/v1/claims/{self.claim_b.pk}/assessments/'
+  )
+
+  self.assertEqual(detail.status_code,404)
+  self.assertEqual(evidence.status_code,404)
+  self.assertEqual(assessments.status_code,404)

@@ -2,6 +2,7 @@ from django.db import transaction
 from rest_framework import generics,permissions,status
 from rest_framework.exceptions import NotFound,PermissionDenied
 from rest_framework.response import Response
+from apps.authn.models import APIKey
 from apps.authn.permissions import APIKeyScopePermission
 from apps.organizations.models import Membership
 from apps.datasets.models import Dataset,DatasetVersion
@@ -13,14 +14,42 @@ from .services import execute_inspection
 
 WRITE_ROLES={Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER}
 
+
+def api_key_organization_id(request):
+    if isinstance(request.auth, APIKey):
+        return request.auth.organization_id
+    return None
+
 def get_dataset(request,dataset_id):
-    dataset=Dataset.objects.filter(pk=dataset_id,organization__memberships__user=request.user,organization__memberships__is_active=True).distinct().first()
-    if not dataset: raise NotFound('Dataset not found.')
+    queryset = Dataset.objects.filter(
+        pk=dataset_id,
+        organization__memberships__user=request.user,
+        organization__memberships__is_active=True,
+    )
+
+    key_org_id = api_key_organization_id(request)
+    if key_org_id is not None:
+        queryset = queryset.filter(organization_id=key_org_id)
+
+    dataset = queryset.distinct().first()
+    if not dataset:
+        raise NotFound('Dataset not found.')
     return dataset
 
 def get_run(request,run_id):
-    run=InspectionRun.objects.filter(pk=run_id,organization__memberships__user=request.user,organization__memberships__is_active=True).distinct().first()
-    if not run: raise NotFound('Inspection run not found.')
+    queryset = InspectionRun.objects.filter(
+        pk=run_id,
+        organization__memberships__user=request.user,
+        organization__memberships__is_active=True,
+    )
+
+    key_org_id = api_key_organization_id(request)
+    if key_org_id is not None:
+        queryset = queryset.filter(organization_id=key_org_id)
+
+    run = queryset.distinct().first()
+    if not run:
+        raise NotFound('Inspection run not found.')
     return run
 
 class InspectionRunListCreateView(generics.GenericAPIView):
@@ -52,7 +81,20 @@ class InspectionRunDetailView(generics.RetrieveAPIView):
     permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     required_scopes={'GET':['inspection.read']}
     def get_queryset(self):
-        return InspectionRun.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True).select_related('artifact','dataset_version','requested_by').distinct()
+        queryset = InspectionRun.objects.filter(
+            organization__memberships__user=self.request.user,
+            organization__memberships__is_active=True,
+        )
+
+        key_org_id = api_key_organization_id(self.request)
+        if key_org_id is not None:
+            queryset = queryset.filter(organization_id=key_org_id)
+
+        return queryset.select_related(
+            'artifact',
+            'dataset_version',
+            'requested_by',
+        ).distinct()
 
 class InspectionFindingListView(generics.ListAPIView):
     serializer_class=FindingSerializer
@@ -67,8 +109,19 @@ class FindingReviewListCreateView(generics.ListCreateAPIView):
     permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     required_scopes={'GET':['findings.read'],'POST':['findings.review']}
     def get_finding(self):
-        finding=Finding.objects.filter(pk=self.kwargs['finding_id'],run__organization__memberships__user=self.request.user,run__organization__memberships__is_active=True).distinct().first()
-        if not finding: raise NotFound('Finding not found.')
+        queryset = Finding.objects.filter(
+            pk=self.kwargs['finding_id'],
+            run__organization__memberships__user=self.request.user,
+            run__organization__memberships__is_active=True,
+        )
+
+        key_org_id = api_key_organization_id(self.request)
+        if key_org_id is not None:
+            queryset = queryset.filter(run__organization_id=key_org_id)
+
+        finding = queryset.distinct().first()
+        if not finding:
+            raise NotFound('Finding not found.')
         return finding
     def get_queryset(self):
         return FindingReview.objects.filter(finding=self.get_finding()).select_related('reviewer')

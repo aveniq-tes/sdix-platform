@@ -126,3 +126,94 @@ class APIAndSnapshotTests(TestCase):
   self.assertEqual(self.client.post(self.url,{"purpose":"bogus"},format="json").status_code,400)
  def test_context_must_be_object(self):
   self.assertEqual(self.client.post(self.url,{"purpose":"internal_quality_review","declared_context":[]},format="json").status_code,400)
+
+
+class ReadinessTenantSecurityTests(TestCase):
+    def setUp(self):
+        from apps.authn.services import create_api_key
+        from apps.readiness.services import create_assessment_record
+
+        self.user = User.objects.create_user(
+            username="readiness-multi-org",
+            password="Strong-password-123",
+        )
+
+        self.org_a = Organization.objects.create(
+            name="Readiness Alpha",
+            slug="readiness-alpha",
+        )
+        self.org_b = Organization.objects.create(
+            name="Readiness Beta",
+            slug="readiness-beta",
+        )
+
+        Membership.objects.create(
+            organization=self.org_a,
+            user=self.user,
+            role=Membership.Role.OWNER,
+        )
+        Membership.objects.create(
+            organization=self.org_b,
+            user=self.user,
+            role=Membership.Role.OWNER,
+        )
+
+        self.dataset_b = Dataset.objects.create(
+            organization=self.org_b,
+            name="Beta private dataset",
+            created_by=self.user,
+        )
+        self.version_b = DatasetVersion.objects.create(
+            dataset=self.dataset_b,
+            version_number=1,
+            created_by=self.user,
+            checksum_sha256="c" * 64,
+        )
+
+        self.assessment_b = create_assessment_record(
+            version=self.version_b,
+            actor=self.user,
+            subject=self.user,
+            purpose="internal_quality_review",
+        )
+
+        _, token = create_api_key(
+            organization=self.org_a,
+            user=self.user,
+            name="Readiness Alpha API Key",
+            scopes=["readiness.read", "readiness.create"],
+        )
+
+        self.client = APIClient()
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+
+        self.version_url = (
+            f"/api/v1/datasets/{self.dataset_b.pk}/"
+            f"versions/{self.version_b.pk}/readiness-assessments/"
+        )
+
+    def test_api_key_cannot_list_foreign_readiness_assessments(self):
+        response = self.client.get(self.version_url)
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_api_key_cannot_create_foreign_readiness_assessment(self):
+        before = ReadinessAssessment.objects.count()
+
+        response = self.client.post(
+            self.version_url,
+            {"purpose": "internal_quality_review"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(ReadinessAssessment.objects.count(), before)
+
+    def test_api_key_cannot_retrieve_foreign_readiness_assessment(self):
+        response = self.client.get(
+            f"/api/v1/readiness-assessments/{self.assessment_b.pk}/"
+        )
+
+        self.assertEqual(response.status_code, 404)

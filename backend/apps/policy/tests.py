@@ -236,3 +236,107 @@ class PolicyEngineAPITests(TestCase):
         self.assertTrue(
             any(item["grant_id"] == grant_id for item in response.data["candidate_grants"])
         )
+
+
+class PolicyTenantSecurityTests(TestCase):
+    def setUp(self):
+        from apps.authn.services import create_api_key
+
+        self.user = User.objects.create_user(
+            username="policy-multi-org",
+            password="Strong-password-123",
+        )
+        self.subject = User.objects.create_user(
+            username="policy-external-subject",
+            password="Strong-password-123",
+        )
+
+        self.org_a = Organization.objects.create(
+            name="Policy Alpha",
+            slug="policy-alpha",
+        )
+        self.org_b = Organization.objects.create(
+            name="Policy Beta",
+            slug="policy-beta",
+        )
+
+        Membership.objects.create(
+            organization=self.org_a,
+            user=self.user,
+            role=Membership.Role.OWNER,
+        )
+        Membership.objects.create(
+            organization=self.org_b,
+            user=self.user,
+            role=Membership.Role.OWNER,
+        )
+
+        self.dataset_b = Dataset.objects.create(
+            organization=self.org_b,
+            name="Beta private dataset",
+            created_by=self.user,
+        )
+
+        self.grant_b = AccessGrant.objects.create(
+            organization=self.org_b,
+            dataset=self.dataset_b,
+            subject_user=self.subject,
+            action="model.train",
+            purpose="model_training",
+            basis="Beta organization grant",
+            grantor=self.user,
+        )
+
+        _, token = create_api_key(
+            organization=self.org_a,
+            user=self.user,
+            name="Policy Alpha API Key",
+            scopes=[
+                "grants.read",
+                "grants.manage",
+                "policy.check",
+                "policy.simulate",
+                "policy.change.read",
+                "policy.change.simulate",
+            ],
+        )
+
+        self.client = APIClient()
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+
+    def test_api_key_cannot_list_foreign_organization_grants(self):
+        response = self.client.get(
+            f"/api/v1/organizations/{self.org_b.pk}/grants/"
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_api_key_cannot_read_foreign_grant_events(self):
+        response = self.client.get(
+            f"/api/v1/grants/{self.grant_b.pk}/events/"
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_api_key_cannot_check_policy_for_foreign_dataset(self):
+        response = self.client.post(
+            f"/api/v1/datasets/{self.dataset_b.pk}/policy-checks/",
+            {
+                "action": "model.train",
+                "purpose": "model_training",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_api_key_cannot_simulate_policy_for_foreign_dataset(self):
+        response = self.client.post(
+            f"/api/v1/datasets/{self.dataset_b.pk}/policy-simulations/",
+            {
+                "subject_user": str(self.subject.pk),
+                "action": "model.train",
+                "purpose": "model_training",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 404)

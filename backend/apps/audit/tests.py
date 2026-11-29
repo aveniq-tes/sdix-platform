@@ -5,6 +5,7 @@ from rest_framework.test import APIClient
 from apps.organizations.models import Membership, Organization
 from .models import AuditEvent
 from .services import record_event
+from apps.authn.services import create_api_key
 
 User=get_user_model()
 class AuditEventTests(TestCase):
@@ -28,3 +29,38 @@ class AuditEventTests(TestCase):
   client.force_authenticate(member)
   denied=client.get(f'/api/v1/organizations/{self.org.pk}/audit-events/')
   self.assertEqual(denied.status_code,404)
+
+
+
+
+ def test_api_key_cannot_read_another_organizations_audit_events(self):
+   beta_user=User.objects.create_user(username='beta-owner',password='Strong-password-123')
+   beta_org=Organization.objects.create(name='Beta org',slug='beta-org')
+
+   Membership.objects.create(
+    organization=beta_org,
+    user=self.user,
+    role=Membership.Role.AUDITOR,
+   )
+
+   record_event(
+    organization=beta_org,
+    actor=beta_user,
+    event_type='test.foreign',
+    target_type='test',
+    target_id='beta-123',
+   )
+
+   key,token=create_api_key(
+    organization=self.org,
+    user=self.user,
+    name='alpha audit key',
+    scopes=['audit.read'],
+   )
+
+   response=APIClient().get(
+    f'/api/v1/organizations/{beta_org.pk}/audit-events/',
+    HTTP_AUTHORIZATION=f'Bearer {token}',
+   )
+
+   self.assertEqual(response.status_code,404)

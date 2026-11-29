@@ -75,3 +75,127 @@ class InspectionAPITests(TestCase):
    finding=Finding.objects.create(run_id=run.data['id'],code='test',category='test',severity='low',title='Test finding',description='Testing')
   response=self.client.post(f'/api/v1/findings/{finding.pk}/reviews/',{'status':'acknowledged','rationale':'Reviewed'},format='json')
   self.assertEqual(response.status_code,201)
+
+
+class InspectionTenantSecurityTests(TestCase):
+ def setUp(self):
+  from django.core.files.uploadedfile import SimpleUploadedFile
+  from apps.authn.services import create_api_key
+
+  self.client=APIClient()
+
+  self.alpha=User.objects.create_user(
+   username='inspection-alpha',
+   password='Strong-password-123'
+  )
+  self.beta=User.objects.create_user(
+   username='inspection-beta',
+   password='Strong-password-123'
+  )
+
+  self.org_a=Organization.objects.create(
+   name='Alpha Inspection Org',
+   slug='alpha-inspection'
+  )
+  self.org_b=Organization.objects.create(
+   name='Beta Inspection Org',
+   slug='beta-inspection'
+  )
+
+  Membership.objects.create(
+   organization=self.org_a,
+   user=self.alpha,
+   role='owner'
+  )
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.beta,
+   role='owner'
+  )
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.alpha,
+   role='member'
+  )
+
+  self.dataset_b=Dataset.objects.create(
+   organization=self.org_b,
+   name='Beta private dataset',
+   created_by=self.beta
+  )
+  self.version_b=DatasetVersion.objects.create(
+   dataset=self.dataset_b,
+   version_number=1,
+   label='Beta v1',
+   created_by=self.beta
+  )
+
+  self.artifact_b=Artifact.objects.create(
+   dataset_version=self.version_b,
+   file=SimpleUploadedFile(
+    'private.csv',
+    b'a,b\n1,2\n',
+    content_type='text/csv'
+   ),
+   original_filename='private.csv',
+   detected_format='csv',
+   checksum_sha256='a'*64,
+   byte_size=8,
+   state=Artifact.State.CLEAN
+  )
+  self.addCleanup(
+   self.artifact_b.file.storage.delete,
+   self.artifact_b.file.name
+  )
+
+  self.run_b=InspectionRun.objects.create(
+   organization=self.org_b,
+   dataset_version=self.version_b,
+   artifact=self.artifact_b,
+   requested_by=self.beta,
+   config={}
+  )
+
+  self.finding_b=Finding.objects.create(
+   run=self.run_b,
+   code='test.foreign_finding',
+   category='test',
+   severity='low',
+   title='Private Beta finding',
+   description='Private Beta inspection result.'
+  )
+
+  key,token=create_api_key(
+   organization=self.org_a,
+   user=self.alpha,
+   name='Alpha Inspection Key',
+   scopes=['inspection.read','findings.read']
+  )
+
+  self.client.credentials(
+   HTTP_AUTHORIZATION=f'Bearer {token}'
+  )
+
+ def test_api_key_cannot_list_foreign_inspection_runs(self):
+  response=self.client.get(
+   f'/api/v1/datasets/{self.dataset_b.pk}/versions/{self.version_b.pk}/inspection-runs/'
+  )
+  self.assertEqual(response.status_code,404)
+
+ def test_api_key_cannot_read_foreign_inspection_run(self):
+  response=self.client.get(
+   f'/api/v1/inspection-runs/{self.run_b.pk}/'
+  )
+  self.assertEqual(response.status_code,404)
+
+ def test_api_key_cannot_read_foreign_findings(self):
+  response=self.client.get(
+   f'/api/v1/inspection-runs/{self.run_b.pk}/findings/'
+  )
+  self.assertEqual(response.status_code,404)
+
+ def test_api_key_cannot_read_foreign_finding_reviews(self):
+  response=self.client.get(
+   f'/api/v1/findings/{self.finding_b.pk}/reviews/'
+  )
+  self.assertEqual(response.status_code,404)

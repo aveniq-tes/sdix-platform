@@ -85,3 +85,78 @@ class IntakeTests(TestCase):
    file=SimpleUploadedFile('large.txt',b'12345')
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/uploads/',{'file':file},format='multipart')
   self.assertEqual(response.status_code,400)
+
+
+
+
+class IntakeTenantSecurityTests(TestCase):
+ def setUp(self):
+  self.client = APIClient()
+  self.user = User.objects.create_user(
+   username='multi_org_user',
+   password='Strong-test-password-123'
+  )
+
+  self.org_a = Organization.objects.create(
+   name='Alpha Upload Org',
+   slug='alpha-upload-org'
+  )
+  self.org_b = Organization.objects.create(
+   name='Beta Upload Org',
+   slug='beta-upload-org'
+  )
+
+  Membership.objects.create(
+   organization=self.org_a,
+   user=self.user,
+   role='owner'
+  )
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.user,
+   role='member'
+  )
+
+  self.dataset_b = Dataset.objects.create(
+   organization=self.org_b,
+   name='Beta private dataset',
+   created_by=self.user
+  )
+
+  from apps.authn.services import create_api_key
+
+  self.key, self.token = create_api_key(
+   organization=self.org_a,
+   user=self.user,
+   name='Alpha upload key',
+   scopes=['uploads.create']
+  )
+
+ def test_api_key_cannot_upload_to_another_organization(self):
+  self.client.credentials(
+   HTTP_AUTHORIZATION=f'Bearer {self.token}'
+  )
+
+  upload = SimpleUploadedFile(
+   'foreign.txt',
+   b'private organization data',
+   content_type='text/plain'
+  )
+
+  response = self.client.post(
+   f'/api/v1/datasets/{self.dataset_b.pk}/uploads/',
+   {'file': upload},
+   format='multipart'
+  )
+
+  self.assertEqual(response.status_code, 404)
+  self.assertEqual(
+   self.dataset_b.versions.count(),
+   0
+  )
+  self.assertEqual(
+   Artifact.objects.filter(
+    dataset_version__dataset=self.dataset_b
+   ).count(),
+   0
+  )

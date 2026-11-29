@@ -1,3 +1,4 @@
+from apps.authn.services import create_api_key
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -29,6 +30,59 @@ class TenantSecurityTests(TestCase):
   self.client.force_authenticate(self.a)
   r=self.client.post(f'/api/v1/organizations/{self.org_b.pk}/datasets/',{'name':'Should not exist'},format='json')
   self.assertEqual(r.status_code,404)
+
+ def test_api_key_cannot_access_another_organization(self):
+  # Alpha is also a member of Beta Org
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.a,
+   role='member'
+  )
+
+  # API key belongs specifically to Alpha Org
+  key, token=create_api_key(
+   organization=self.org_a,
+   user=self.a,
+   name='Alpha API Key',
+   scopes=['datasets.read']
+  )
+
+  self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+
+  # Attempt to access Beta Org using Alpha's API key
+  r=self.client.get(
+   f'/api/v1/organizations/{self.org_b.pk}/datasets/'
+  )
+
+  self.assertEqual(r.status_code,404)
+
+ def test_api_key_cannot_access_foreign_dataset_or_versions(self):
+
+  Membership.objects.create(
+   organization=self.org_b,
+   user=self.a,
+   role='member'
+  )
+
+  key, token=create_api_key(
+   organization=self.org_a,
+   user=self.a,
+   name='Alpha API Key',
+   scopes=['datasets.read']
+  )
+
+  self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+
+  detail=self.client.get(
+   f'/api/v1/datasets/{self.ds_b.pk}/'
+  )
+  versions=self.client.get(
+   f'/api/v1/datasets/{self.ds_b.pk}/versions/'
+  )
+
+  self.assertEqual(detail.status_code,404)
+  self.assertEqual(versions.status_code,404)
+
  def test_auditor_cannot_create_dataset(self):
   audit=User.objects.create_user(username='audit',password='Strong-test-password-123')
   Membership.objects.create(organization=self.org_a,user=audit,role='auditor')

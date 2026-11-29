@@ -2,6 +2,7 @@ from django.db import transaction
 from rest_framework import generics,permissions,status
 from rest_framework.exceptions import NotFound,PermissionDenied
 from rest_framework.response import Response
+from apps.authn.models import APIKey
 from apps.authn.permissions import APIKeyScopePermission
 from apps.organizations.models import Membership
 from apps.datasets.models import DatasetVersion
@@ -14,7 +15,10 @@ class DatasetVersionReadinessView(generics.GenericAPIView):
  permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
  required_scopes={"GET":["readiness.read"],"POST":["readiness.create"]}
  def get_version(self):
-  v=DatasetVersion.objects.filter(pk=self.kwargs["version_id"],dataset_id=self.kwargs["dataset_id"],dataset__organization__memberships__user=self.request.user,dataset__organization__memberships__is_active=True).select_related("dataset","dataset__organization").distinct().first()
+  versions=DatasetVersion.objects.filter(pk=self.kwargs["version_id"],dataset_id=self.kwargs["dataset_id"],dataset__organization__memberships__user=self.request.user,dataset__organization__memberships__is_active=True)
+  if isinstance(self.request.auth, APIKey):
+   versions=versions.filter(dataset__organization_id=self.request.auth.organization_id)
+  v=versions.select_related("dataset","dataset__organization").distinct().first()
   if not v:raise NotFound("Dataset version not found.")
   return v
  def get(self,request,dataset_id,version_id):
@@ -38,4 +42,7 @@ class ReadinessAssessmentDetailView(generics.RetrieveAPIView):
  permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
  required_scopes={"GET":["readiness.read"]}
  def get_queryset(self):
-  return ReadinessAssessment.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True).select_related("dataset_version","requested_by","subject_user").distinct()
+  assessments=ReadinessAssessment.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True)
+  if isinstance(self.request.auth, APIKey):
+   assessments=assessments.filter(organization_id=self.request.auth.organization_id)
+  return assessments.select_related("dataset_version","requested_by","subject_user").distinct()
