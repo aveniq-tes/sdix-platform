@@ -110,6 +110,14 @@ class ArtifactReviewAPITests(ArtifactFixtureMixin, TestCase):
         self.assertEqual(response.data["status"], "blocked")
         self.assertFalse(response.data["approval_allowed"])
 
+    def test_approval_allowed_reflects_current_scanner_state(self):
+        self.artifact.state = "rejected"
+        self.artifact.save(update_fields=["state", "updated_at"])
+        self.client.force_authenticate(self.owner)
+        response = self.client.get(self._detail_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["approval_allowed"])
+
     def test_auditor_can_approve_with_digest_and_reason(self):
         self.client.force_authenticate(self.auditor)
         response = self.client.post(self._decision_url(), {
