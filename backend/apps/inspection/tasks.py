@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 
 from celery import shared_task
@@ -7,6 +8,8 @@ from django.utils import timezone
 
 from .models import InspectionOutboxEvent, InspectionRun
 from .services import execute_inspection, find_stale_inspection_ids
+
+logger = logging.getLogger(__name__)
 
 OUTBOX_MAX_ATTEMPTS = 12
 OUTBOX_BASE_DELAY_SECONDS = 15
@@ -92,13 +95,16 @@ def dispatch_inspection_outbox_task(batch_size=100):
 @shared_task(name="sdix.inspection.recover_stale")
 def recover_stale_inspections_task():
     """Record worker activity and re-dispatch inspections with expired leases."""
-    # This task is scheduled by Celery Beat onto the inspections queue. Updating
-    # the shared cache here proves that a worker is actively consuming that queue.
-    cache.set(
-        WORKER_HEARTBEAT_CACHE_KEY,
-        timezone.now().isoformat(),
-        timeout=180,
-    )
+    # Monitoring must never prevent the recovery task from doing its main job.
+    try:
+        cache.set(
+            WORKER_HEARTBEAT_CACHE_KEY,
+            timezone.now().isoformat(),
+            timeout=180,
+        )
+    except Exception:
+        logger.exception("Could not update inspection worker heartbeat")
+
     stale_ids = find_stale_inspection_ids()
     dispatched = 0
     for run_id in stale_ids:
