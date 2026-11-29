@@ -7,7 +7,7 @@ class ExecutionEnvironmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExecutionEnvironment
         fields = [
-            "id", "name", "description", "runtime", "runtime_version",
+            "id", "name", "version", "description", "runtime", "runtime_version",
             "container_image", "container_image_digest",
             "source_repository_url", "source_revision",
             "dependency_lock_uri", "dependency_lock_sha256",
