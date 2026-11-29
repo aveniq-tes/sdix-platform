@@ -19,6 +19,14 @@ def process_artifact(artifact_id,scanner=None):
         artifact.state=Artifact.State.SCANNING
         artifact.scan_token=scan_token
         artifact.save(update_fields=['state','scan_token','updated_at'])
+        record_event(
+            organization=artifact.dataset_version.dataset.organization,
+            actor=None,
+            event_type='artifact.scan.started',
+            target_type='artifact',
+            target_id=artifact.pk,
+            metadata={'status': 'scanning'},
+        )
     try:
         with artifact.file.open('rb') as source:
             result=scanner.scan_stream(source,settings.SDIX_MAX_UPLOAD_BYTES)
@@ -64,7 +72,7 @@ def recover_stale_scans(stale_minutes=15):
             artifact.scan_token=None
             artifact.scan_details={'error_type':'stale_worker_recovery'}
             artifact.save(update_fields=['state','scan_token','scan_details','updated_at'])
-            record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
+            record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.recovery_scheduled',target_type='artifact',target_id=artifact.pk,metadata={'status':'retry_queued'})
             ArtifactScanOutboxEvent.objects.filter(artifact=artifact).update(
                 status=ArtifactScanOutboxEvent.Status.PENDING,
                 next_attempt_at=timezone.now(),
