@@ -96,6 +96,20 @@ class ArtifactReviewAPITests(ArtifactFixtureMixin, TestCase):
         self.assertEqual(response.data["file_count"], 1)
         self.assertEqual(response.data["gate_status"], "eligible_for_human_review")
 
+    def test_unbound_review_is_not_reported_as_approvable(self):
+        manifest = build_manifest([dict(self.manifest["files"][0], path="unbound.csv")])
+        review = create_review(
+            organization=self.org, actor=self.owner, quarantine_reference="unbound-api-review",
+            manifest=manifest,
+            report={"status": "eligible_for_human_review", "approval_allowed": True,
+                    "manifest_sha256": manifest["manifest_sha256"]},
+        )
+        self.client.force_authenticate(self.owner)
+        response = self.client.get(self._detail_url(review=review))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "blocked")
+        self.assertFalse(response.data["approval_allowed"])
+
     def test_auditor_can_approve_with_digest_and_reason(self):
         self.client.force_authenticate(self.auditor)
         response = self.client.post(self._decision_url(), {
