@@ -36,11 +36,15 @@ class ArtifactFixtureMixin:
             dataset_version=version, original_filename=Path(path).name,
             detected_format=Path(path).suffix.lstrip(".")[:16],
             checksum_sha256=checksum, byte_size=len(content),
-            state=Artifact.State.CLEAN, scanner_name="test-scanner",
+            state=Artifact.State.QUARANTINED, scanner_name="test-scanner",
             scanner_version="1.0", scan_details={"result": "clean"},
         )
         artifact.file.save(Path(path).name, ContentFile(content), save=False)
         artifact.save()
+        artifact.state = Artifact.State.SCANNING
+        artifact.save(update_fields=["state", "updated_at"])
+        artifact.state = Artifact.State.CLEAN
+        artifact.save(update_fields=["state", "scanner_name", "scanner_version", "scan_details", "updated_at"])
         record = {
             "path": path, "extension": Path(path).suffix.lower(),
             "size_bytes": len(content), "sha256": checksum,
