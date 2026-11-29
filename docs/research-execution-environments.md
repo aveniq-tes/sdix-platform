@@ -13,7 +13,7 @@ A profile records the runtime and version, optional immutable container image di
 
 Secret values, API tokens, passwords, and credential contents must never be placed in environment profiles. SDIX stores variable names only.
 
-Profiles are immutable. If the runtime, dependencies, source revision, or hardware requirements change, create a new profile.
+Profiles are immutable and versioned. If the runtime, dependencies, source revision, or hardware requirements change, create the next version under the same profile name.
 
 ## Execution plans
 
