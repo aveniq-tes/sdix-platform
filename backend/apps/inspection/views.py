@@ -1,5 +1,7 @@
 from django.db import transaction
-from rest_framework import generics,permissions,status\nfrom rest_framework.throttling import ScopedRateThrottle
+from rest_framework import generics,permissions,status
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle, ScopedRateThrottle
+from apps.authn.throttling import APIKeyRateThrottle
 from rest_framework.exceptions import NotFound,PermissionDenied
 from rest_framework.response import Response
 from apps.authn.models import APIKey
