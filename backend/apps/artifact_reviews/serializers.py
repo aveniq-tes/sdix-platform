@@ -22,8 +22,14 @@ class ArtifactReviewEventSerializer(serializers.ModelSerializer):
 class ArtifactReviewListSerializer(serializers.ModelSerializer):
     created_by_username = serializers.CharField(source="created_by.username", read_only=True, default=None)
     gate_status = serializers.CharField(source="inspection_report.status", read_only=True, default="unknown")
-    event_count = serializers.IntegerField(source="events.count", read_only=True)
-    file_count = serializers.IntegerField(source="files.count", read_only=True)
+    event_count = serializers.SerializerMethodField()
+    file_count = serializers.SerializerMethodField()
+
+    def get_event_count(self, obj):
+        return obj.events.count()
+
+    def get_file_count(self, obj):
+        return obj.files.count()
 
     class Meta:
         model = ArtifactReview
@@ -35,7 +41,7 @@ class ArtifactReviewSerializer(serializers.ModelSerializer):
     created_by_username = serializers.CharField(source="created_by.username", read_only=True, default=None)
     gate_status = serializers.CharField(source="inspection_report.status", read_only=True, default="unknown")
     approval_allowed = serializers.SerializerMethodField()
-    file_count = serializers.IntegerField(source="files.count", read_only=True)
+    file_count = serializers.SerializerMethodField()
     files = ArtifactReviewFileSerializer(many=True, read_only=True)
     events = ArtifactReviewEventSerializer(many=True, read_only=True)
 
@@ -43,6 +49,9 @@ class ArtifactReviewSerializer(serializers.ModelSerializer):
         model = ArtifactReview
         fields = ["id", "status", "manifest_sha256", "gate_status", "approval_allowed", "file_count", "files", "created_by_username", "created_at", "updated_at", "events"]
         read_only_fields = fields
+
+    def get_file_count(self, obj):
+        return obj.files.count()
 
     def get_approval_allowed(self, obj):
         return obj.inspection_report.get("approval_allowed") is True
