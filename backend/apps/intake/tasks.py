@@ -35,11 +35,9 @@ def _record_dispatch_failure(event_id, exc):
             return "ignored"
 
         event.attempts += 1
-        event.last_error = (
-            str(exc)[:240]
-            if isinstance(exc, (ValueError, KeyError))
-            else "broker_dispatch_failed"
-        )
+        # Broker exception text can contain connection details or credentials.
+        # Persist a stable classification rather than raw exception content.
+        event.last_error = "broker_dispatch_failed"
         if event.attempts >= OUTBOX_MAX_ATTEMPTS:
             event.status = ArtifactScanOutboxEvent.Status.DEAD
             outcome = "dead"
