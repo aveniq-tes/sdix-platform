@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils import timezone
 import logging
 from rest_framework import generics,permissions,status
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle, ScopedRateThrottle
@@ -88,7 +89,7 @@ class InspectionRunListCreateView(generics.GenericAPIView):
             logger.exception("Failed to dispatch inspection run %s",run.pk)
             run.state=InspectionRun.State.FAILED
             run.error_code="worker_dispatch_failed"
-            run.finished_at=__import__("django.utils.timezone",fromlist=["now"]).now()
+            run.finished_at=timezone.now()
             run.save(update_fields=["state","error_code","finished_at"])
             record_event(organization=dataset.organization,actor=request.user,event_type='inspection.failed',target_type='inspection_run',target_id=run.pk,request=request,metadata={'status':'failed','reason':'dispatch_failure'})
             return Response(InspectionRunSerializer(run).data,status=status.HTTP_503_SERVICE_UNAVAILABLE)
