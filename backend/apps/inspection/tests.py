@@ -15,6 +15,8 @@ from .serializers import InspectionRunSerializer
 User=get_user_model()
 class InspectionAPITests(TestCase):
  def setUp(self):
+  # Keep shared DRF throttle counters isolated between test cases.
+  cache.clear()
   self.user=User.objects.create_user(username='inspect-owner',password='Strong-password-123')
   self.org=Organization.objects.create(name='Inspect org',slug='inspect-org')
   Membership.objects.create(organization=self.org,user=self.user,role='owner')
