@@ -14,16 +14,21 @@ IMAGE_RE = re.compile(r"^.+@sha256:[0-9a-f]{64}$")
 WORKLOAD = r"""
 import os, socket, sys
 marker = "SDIX_ISOLATION_PROBE_OK"
-# Root filesystem must not allow writes (non-root identity is also enforced).
-try:
-    with open("/sdix-probe-root-write", "w") as f:
-        f.write("should not persist")
-except OSError:
-    pass
-else:
-    print("FAIL: root filesystem accepted a write", file=sys.stderr)
+# Verify the mount flags directly, not merely the non-root write permission.
+mounts = {}
+with open("/proc/self/mountinfo", "r") as f:
+    for line in f:
+        fields = line.split()
+        if len(fields) > 5:
+            mounts[fields[4]] = set(fields[5].split(","))
+if "ro" not in mounts.get("/", set()):
+    print("FAIL: root mount is not read-only", file=sys.stderr)
     sys.exit(10)
-# The designated temporary filesystem is usable.
+tmp_flags = mounts.get("/tmp", set())
+if not {"rw", "noexec", "nosuid", "nodev"}.issubset(tmp_flags):
+    print("FAIL: scratch mount flags are incomplete", file=sys.stderr)
+    sys.exit(12)
+# The designated temporary filesystem is usable and cleaned up.
 p = "/tmp/sdix-probe-scratch"
 with open(p, "w") as f:
     f.write("scratch")
