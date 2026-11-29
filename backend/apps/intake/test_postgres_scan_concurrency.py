@@ -73,7 +73,7 @@ class PostgresArtifactScanConcurrencyTests(TransactionTestCase):
         barrier = threading.Barrier(len(functions))
 
         def run(function):
-            close_old_connections()
+            connections.close_all()
             try:
                 barrier.wait(timeout=10)
                 return function()
