@@ -21,7 +21,7 @@ class ArtifactReviewAPITests(TestCase):
         Membership.objects.create(organization=self.org, user=self.auditor, role="auditor")
         Membership.objects.create(organization=self.org, user=self.member, role="member")
         Membership.objects.create(organization=self.other_org, user=self.other, role="owner")
-        self.manifest = {"manifest_sha256": "e" * 64, "files": [{"path": "data.csv", "sha256": "f" * 64}]}
+        self.manifest = {"manifest_sha256": "e" * 64, "files": [{"path": "data.csv", "extension": ".csv", "size_bytes": 12, "sha256": "f" * 64}], "file_count": 1, "total_size_bytes": 12}
         self.report = {"status": "eligible_for_human_review", "approval_allowed": True, "manifest_sha256": "e" * 64}
         self.review = create_review(
             organization=self.org, actor=self.owner, quarantine_reference="private-opaque-ref",
@@ -142,7 +142,7 @@ class ArtifactReviewAPITests(TestCase):
         blocked = create_review(
             organization=self.org, actor=self.owner,
             quarantine_reference="private-blocked-ref",
-            manifest={"manifest_sha256": "d" * 64},
+            manifest={"manifest_sha256": "d" * 64, "files": [{"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}], "file_count": 1, "total_size_bytes": 1},
             report={
                 "status": "blocked_scan",
                 "approval_allowed": False,
