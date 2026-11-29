@@ -9,7 +9,7 @@ from apps.authn.permissions import APIKeyScopePermission
 from apps.organizations.models import Membership, Organization
 
 from .models import ArtifactReview
-from .serializers import ArtifactReviewDecisionSerializer, ArtifactReviewSerializer
+from .serializers import ArtifactReviewDecisionSerializer, ArtifactReviewListSerializer, ArtifactReviewSerializer
 from .services import decide_review
 
 PRIVILEGED_ROLES = {
@@ -37,7 +37,7 @@ def _organization_for_request(request, organization_id):
 
 
 class OrganizationArtifactReviewListView(generics.ListAPIView):
-    serializer_class = ArtifactReviewSerializer
+    serializer_class = ArtifactReviewListSerializer
     permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     required_scopes = {"GET": ["artifact_reviews.read"]}
 
