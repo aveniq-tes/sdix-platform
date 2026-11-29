@@ -54,7 +54,19 @@ class ArtifactReviewSerializer(serializers.ModelSerializer):
         return obj.files.count()
 
     def get_approval_allowed(self, obj):
-        return obj.inspection_report.get("approval_allowed") is True
+        if (obj.status != ArtifactReview.Status.REVIEW_PENDING
+                or obj.inspection_report.get("approval_allowed") is not True):
+            return False
+        files = obj.files.all()
+        if not files.exists() or files.filter(artifact__isnull=True).exists():
+            return False
+        if files.exclude(artifact__state="clean").exists():
+            return False
+        if files.filter(artifact__scanner_name="").exists():
+            return False
+        if files.filter(artifact__scanner_version="").exists():
+            return False
+        return True
 
 
 class ArtifactReviewDecisionSerializer(serializers.Serializer):

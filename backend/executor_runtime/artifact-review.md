@@ -1,28 +1,40 @@
-# Artifact review gate
+# Artifact review lifecycle
 
-This is a fail-closed review helper, not a web endpoint or automatic publishing feature.
+Sandbox output is quarantined and remains private throughout inspection and review.
 
-## Required order
+## Persisted identity
 
-1. Verify manifest hash and each file's path, regular-file status, size, and SHA-256.
-2. Validate a small safe format subset: UTF-8 text/Markdown, JSON, and bounded CSV.
-3. Run a malware scanner supplied by the host through the scanner callback.
-4. Only a report with status `eligible_for_human_review` can be approved.
-5. Record an explicit human decision with reviewer identity and reason.
+Each `ArtifactReviewFile` is bound to exactly one persisted `intake.Artifact`. The service
+requires complete manifest-path-to-artifact bindings before a review can enter the pending
+queue. It verifies the artifact's dataset organization, recorded SHA-256 digest, byte size,
+scanner state, and private stored bytes. The binding is durable and protected from deletion.
 
-## Fail-closed states
+The organization is resolved through
+`Artifact.dataset_version.dataset.organization`; a review's organization is never trusted
+as a substitute for checking the underlying dataset owner.
 
-- `blocked`: manifest or file integrity failed.
-- `blocked_validation`: invalid or unsupported format. Images, PDFs, and Parquet are intentionally not parsed here.
-- `blocked_scanner_missing`: no malware scanner integration supplied.
-- `blocked_scan`: scanner says infected, returns anything other than `clean`, or raises.
-- `eligible_for_human_review`: integrity and bounded validation pass and scanner returns `clean`.
-- `approved` / `rejected`: explicit human decision, not an automatic state.
+## Separate scanner clearance and human approval
 
-## Limits and boundaries
+- `quarantined`: uploaded to private storage; no clearance.
+- `scanning`: scanner is processing the artifact.
+- `clean`: scanner has cleared the artifact; it is eligible for human review.
+- `approved`: an authorized human reviewer approved the exact review manifest.
+- `rejected`: scanner or authorized reviewer rejected the artifact.
+- `failed`: scanning failed; retry/recovery is governed separately.
 
-- Text validation is capped at 2 MiB; CSV is bounded by row/column limits.
-- No rendering, preview, archive extraction, execution, or publication.
-- The scanner callback must be a trusted host-side integration. Do not invoke a scanner from inside the sandbox or allow it to execute artifact content.
-- The report/decision helpers are not persistence, authentication, authorization, or audit-log integration. Production must store immutable review events in the SDIX database and enforce reviewer permissions.
-- A scan clean result does not prove a file is harmless. Human review and downstream controls remain necessary.
+A passing inspection report alone cannot create a pending review. Every file must map to a
+real `clean` artifact with scanner name and version. The artifact's stored bytes are
+re-hashed immediately before approval. Any mismatch, missing binding, organization
+mismatch, or scanner-state mismatch blocks approval.
+
+Approval updates the review and all linked artifacts in one database transaction, moving
+`clean` artifacts to `approved`. Rejection moves linked artifacts to `rejected`.
+Review events and organization audit events record the reviewer, decision, manifest digest,
+and affected artifact IDs.
+
+## Privacy boundary
+
+The `approved` state is a governance decision, not a publication or access grant.
+Quarantine storage remains private, has no public URL, and is created with restrictive
+directory/file permissions. No file-serving, preview, extraction, execution, or automatic
+dataset publication is introduced by this workflow.
