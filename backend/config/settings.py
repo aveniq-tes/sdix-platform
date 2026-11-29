@@ -24,9 +24,48 @@ if not DEBUG and SECRET_KEY == "local-development-only-insecure-key":
 
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    for host in os.getenv(
+        "DJANGO_ALLOWED_HOSTS",
+        "localhost,127.0.0.1" if DEBUG else "",
+    ).split(",")
     if host.strip()
 ]
+if not DEBUG and not ALLOWED_HOSTS:
+    raise RuntimeError("DJANGO_ALLOWED_HOSTS must be configured in production.")
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
+# Production HTTPS/security controls. Enable HTTPS redirect by default outside
+# development; deployments behind a trusted proxy must configure its SSL header.
+SECURE_SSL_REDIRECT = os.getenv(
+    "SDIX_SECURE_SSL_REDIRECT", "false" if DEBUG else "true"
+).strip().lower() in {"1", "true", "yes"}
+SECURE_PROXY_SSL_HEADER = (
+    ("HTTP_X_FORWARDED_PROTO", "https")
+    if os.getenv("SDIX_TRUST_PROXY_SSL_HEADER", "false").strip().lower()
+    in {"1", "true", "yes"}
+    else None
+)
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = os.getenv(
+    "SDIX_CSRF_COOKIE_HTTPONLY", "false"
+).strip().lower() in {"1", "true", "yes"}
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+SECURE_HSTS_SECONDS = int(os.getenv("SDIX_HSTS_SECONDS", "31536000" if not DEBUG else "0"))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv(
+    "SDIX_HSTS_INCLUDE_SUBDOMAINS", "false"
+).strip().lower() in {"1", "true", "yes"}
+SECURE_HSTS_PRELOAD = os.getenv(
+    "SDIX_HSTS_PRELOAD", "false"
+).strip().lower() in {"1", "true", "yes"}
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 INSTALLED_APPS = [
     "django.contrib.admin",
