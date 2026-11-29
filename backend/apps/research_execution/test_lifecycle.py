@@ -92,12 +92,9 @@ class ExecutionLifecycleTests(ExecutorClaimLeaseProtocolTests):
     def test_max_attempt_expiry_marks_execution_failed(self):
         execution, client, claim = self._claimed()
         attempt = ExecutionAttempt.objects.get(pk=claim.data["attempt_id"])
-        attempt.attempt_number = 3
-        # attempt number is immutable, so build a three-attempt queued execution instead.
         attempt.lease_expires_at = timezone.now() - timedelta(seconds=1)
         attempt.save(update_fields=["lease_expires_at"])
-        attempt.execution.attempts.filter(pk=attempt.pk).update(attempt_number=3)
-        recovered = recover_expired_attempts(max_attempts=3)
+        recovered = recover_expired_attempts(max_attempts=1)
         self.assertEqual(len(recovered), 1)
         execution.refresh_from_db()
         self.assertEqual(execution.state, ResearchExecution.State.FAILED)
