@@ -66,6 +66,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="researchexecution",
-            index=models.Index(fields=["project", "state", "created_at"], name="research_exec_project_state_idx"),
+            index=models.Index(fields=["project", "state", "created_at"], name="res_exec_proj_state_idx"),
         ),
     ]
