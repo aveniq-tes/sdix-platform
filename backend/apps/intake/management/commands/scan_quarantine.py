@@ -75,6 +75,7 @@ def recover_stale_scans(stale_minutes=15):
             record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.recovery_scheduled',target_type='artifact',target_id=artifact.pk,metadata={'status':'retry_queued'})
             ArtifactScanOutboxEvent.objects.filter(artifact=artifact).update(
                 status=ArtifactScanOutboxEvent.Status.PENDING,
+                dispatching_at=None,
                 next_attempt_at=timezone.now(),
                 published_at=None,
                 last_error='stale_scan_recovered',
