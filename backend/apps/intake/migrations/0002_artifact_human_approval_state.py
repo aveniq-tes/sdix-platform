@@ -12,7 +12,7 @@ class Migration(migrations.Migration):
                 choices=[
                     ("quarantined", "Quarantined"),
                     ("scanning", "Scanning"),
-                    ("clean", "Clean"),
+                    ("clean", "Scanner cleared"),
                     ("approved", "Human approved"),
                     ("rejected", "Rejected"),
                     ("failed", "Failed"),
