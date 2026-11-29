@@ -82,4 +82,4 @@ def heartbeat_attempt(credential, attempt_id, lease_token, lease_seconds=120):
     attempt.lease_expires_at = now + timedelta(seconds=lease_seconds)
     attempt.save(update_fields=["heartbeat_at", "lease_expires_at"])
     _event(attempt.execution, attempt, "execution.heartbeat", credential, {"lease_seconds": lease_seconds})
-    return {"attempt_id": str(attempt.pk), "state": attempt.state, "lease_expires_at": attempt.lease_expires_at.isoformat()}
+    return {"attempt_id": str(attempt.pk), "state": attempt.state, "execution_state": attempt.execution.state, "cancel_requested": attempt.execution.state == ResearchExecution.State.CANCELLING, "lease_expires_at": attempt.lease_expires_at.isoformat()}
