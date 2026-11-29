@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -7,6 +10,15 @@ from apps.organizations.models import Membership, Organization
 from .services import create_review
 
 User = get_user_model()
+
+
+def build_manifest(files):
+    manifest = {"manifest_version": 1, "status": "review_required", "files": files,
+                "file_count": len(files), "total_size_bytes": sum(item["size_bytes"] for item in files),
+                "source": "sandbox_output"}
+    payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    manifest["manifest_sha256"] = hashlib.sha256(payload).hexdigest()
+    return manifest
 
 
 class ArtifactReviewAPITests(TestCase):
@@ -21,8 +33,11 @@ class ArtifactReviewAPITests(TestCase):
         Membership.objects.create(organization=self.org, user=self.auditor, role="auditor")
         Membership.objects.create(organization=self.org, user=self.member, role="member")
         Membership.objects.create(organization=self.other_org, user=self.other, role="owner")
-        self.manifest = {"manifest_sha256": "e" * 64, "files": [{"path": "data.csv", "extension": ".csv", "size_bytes": 12, "sha256": "f" * 64}], "file_count": 1, "total_size_bytes": 12}
-        self.report = {"status": "eligible_for_human_review", "approval_allowed": True, "manifest_sha256": "e" * 64}
+        self.manifest = build_manifest([
+            {"path": "data.csv", "extension": ".csv", "size_bytes": 12, "sha256": "f" * 64}
+        ])
+        self.report = {"status": "eligible_for_human_review", "approval_allowed": True,
+                       "manifest_sha256": self.manifest["manifest_sha256"]}
         self.review = create_review(
             organization=self.org, actor=self.owner, quarantine_reference="private-opaque-ref",
             manifest=self.manifest, report=self.report,
@@ -139,15 +154,15 @@ class ArtifactReviewAPITests(TestCase):
         self.assertEqual(response.data["status"], "rejected")
 
     def test_blocked_review_cannot_be_approved_via_api(self):
+        blocked_manifest = build_manifest([
+            {"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}
+        ])
         blocked = create_review(
             organization=self.org, actor=self.owner,
             quarantine_reference="private-blocked-ref",
-            manifest={"manifest_sha256": "d" * 64, "files": [{"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}], "file_count": 1, "total_size_bytes": 1},
-            report={
-                "status": "blocked_scan",
-                "approval_allowed": False,
-                "manifest_sha256": "d" * 64,
-            },
+            manifest=blocked_manifest,
+            report={"status": "blocked_scan", "approval_allowed": False,
+                    "manifest_sha256": blocked_manifest["manifest_sha256"]},
         )
         self.client.force_authenticate(self.auditor)
         response = self.client.post(
@@ -155,7 +170,7 @@ class ArtifactReviewAPITests(TestCase):
             {
                 "decision": "approve",
                 "reason": "Attempted override.",
-                "manifest_sha256": "d" * 64,
+                "manifest_sha256": blocked.manifest_sha256,
             },
             format="json",
         )

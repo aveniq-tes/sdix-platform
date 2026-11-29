@@ -15,6 +15,25 @@ an isolated quarantine directory and marks the manifest `review_required`.
 - Partial quarantine deleted on failure
 - Cleanup constrained to managed quarantine directories
 
+## Physical integrity verification
+
+`quarantine_integrity.verify_quarantine_directory(quarantine_dir, manifest)`
+reopens the stored files and recomputes their sizes and SHA-256 digests. It verifies the
+canonical manifest digest, rejects traversal and Windows-style paths, rejects symlinks
+in every path component, requires regular single-link files, and uses descriptor-relative
+`O_NOFOLLOW` opens to reduce path-swap races. Verification fails closed if any file is
+missing, changed, oversized, or inconsistent with the manifest.
+
+The quarantine directory argument must come from trusted server-side state. Never accept
+a filesystem path from an API client. Run this verification immediately before any
+approval decision, not only at initial intake.
+
+**Integration boundary:** this helper is a physical-byte verification primitive. It is
+not yet wired into the persisted Django `ArtifactReview` decision service, because that
+service currently stores an opaque quarantine reference rather than a trusted managed
+directory identifier. Until that relationship is implemented, the persisted review API
+must not be treated as proof that physical bytes were re-verified at decision time.
+
 ## Operator policy
 
 Quarantine is not approval. Do not preview/open artifacts in a privileged application,
