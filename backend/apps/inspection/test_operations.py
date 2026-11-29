@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -8,7 +9,10 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .models import InspectionOutboxEvent
-from .tasks import WORKER_HEARTBEAT_CACHE_KEY
+from .tasks import (
+    WORKER_HEARTBEAT_CACHE_KEY,
+    recover_stale_inspections_task,
+)
 
 User = get_user_model()
 
@@ -26,6 +30,13 @@ class InspectionOperationsTests(TestCase):
             username="ops-member",
             password="Strong-password-123",
         )
+
+    def test_recovery_task_records_worker_heartbeat(self):
+        with patch("apps.inspection.tasks.find_stale_inspection_ids", return_value=[]):
+            result = recover_stale_inspections_task.run()
+
+        self.assertEqual(result, {"dispatched": 0})
+        self.assertIsNotNone(cache.get(WORKER_HEARTBEAT_CACHE_KEY))
 
     def test_operations_endpoint_requires_staff_access(self):
         self.client.force_authenticate(self.member)
