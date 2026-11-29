@@ -111,8 +111,8 @@ def finish_attempt(credential, attempt_id, lease_token, outcome, output_manifest
         if (outcome == "succeeded" and attempt.output_manifest == manifest) or (outcome == "failed" and attempt.error_code == error_code):
             return attempt
         raise ValidationError("Attempt already finalized with a different result.")
-    if attempt.state not in {ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING}:
-        raise ValidationError("Attempt is not eligible for finalization.")
+    if attempt.state != ExecutionAttempt.State.RUNNING:
+        raise ValidationError("Attempt must be running before it can be finalized.")
     execution = ResearchExecution.objects.select_for_update().get(pk=attempt.execution_id)
     if execution.state == ResearchExecution.State.CANCELLING:
         raise ValidationError("Cancellation is pending; acknowledge cancellation instead of finalizing.")
