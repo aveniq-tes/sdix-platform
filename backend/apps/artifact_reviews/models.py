@@ -43,7 +43,7 @@ class ArtifactReviewEvent(models.Model):
     created_at=models.DateTimeField(auto_now_add=True,db_index=True)
     class Meta:
         ordering=["created_at"]
-        indexes=[models.Index(fields=["review","created_at"],name="artrev_event_review_created_idx")]
+        indexes=[models.Index(fields=["review","created_at"],name="arrev_evt_review_created")]
     def save(self,*args,**kwargs):
         if not self._state.adding: raise ValidationError("Review events are append-only.")
         super().save(*args,**kwargs)
