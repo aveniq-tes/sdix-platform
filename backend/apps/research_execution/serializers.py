@@ -37,7 +37,6 @@ class ResearchExecutionSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         from apps.research_activity.models import ReproducibilitySnapshot
-        from apps.organizations.models import Membership
         project = self.context["project"]
         snapshot_id = validated_data.pop("snapshot_id")
         environment_id = validated_data.pop("environment_id")
