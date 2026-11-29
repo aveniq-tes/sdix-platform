@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     "apps.research_activity",
     "apps.research_execution",
     "apps.audit",
+    "apps.artifact_reviews",
     "apps.intake",
     "apps.evidence",
     "apps.policy",

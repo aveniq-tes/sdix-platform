@@ -1,0 +1,32 @@
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied,ValidationError
+from django.test import TestCase
+from apps.artifact_reviews.models import ArtifactReview
+from apps.artifact_reviews.services import create_review,decide_review
+from apps.audit.models import AuditEvent
+from apps.organizations.models import Membership,Organization
+class PersistedReviewTests(TestCase):
+ def setUp(self):
+  U=get_user_model(); self.org=Organization.objects.create(name="Lab",slug="review-lab")
+  self.owner=U.objects.create_user(username="owner",password="test-pass"); self.auditor=U.objects.create_user(username="auditor",password="test-pass"); self.member=U.objects.create_user(username="member",password="test-pass")
+  Membership.objects.create(organization=self.org,user=self.owner,role="owner"); Membership.objects.create(organization=self.org,user=self.auditor,role="auditor"); Membership.objects.create(organization=self.org,user=self.member,role="member")
+  self.manifest={"manifest_sha256":"a"*64,"files":[{"path":"out.csv","sha256":"b"*64}]}; self.report={"status":"eligible_for_human_review","approval_allowed":True,"manifest_sha256":"a"*64}
+  self.review=create_review(organization=self.org,actor=self.owner,quarantine_reference="private-ref",manifest=self.manifest,report=self.report)
+ def test_record_and_audit_on_intake(self):
+  self.assertEqual(self.review.status,"review_pending"); self.assertEqual(self.review.events.count(),1); self.assertTrue(AuditEvent.objects.filter(event_type="artifact_review.created").exists())
+ def test_member_denied(self):
+  with self.assertRaises(PermissionDenied): decide_review(review_id=self.review.pk,actor=self.member,decision="approve",reason="ok",manifest_sha256="a"*64)
+ def test_digest_mismatch(self):
+  with self.assertRaises(ValidationError): decide_review(review_id=self.review.pk,actor=self.auditor,decision="approve",reason="ok",manifest_sha256="c"*64)
+ def test_decision_one_way_and_audited(self):
+  review,event=decide_review(review_id=self.review.pk,actor=self.auditor,decision="approve",reason="Reviewed.",manifest_sha256="a"*64)
+  self.assertEqual(review.status,"approved"); self.assertEqual(event.to_status,"approved"); self.assertEqual(review.events.count(),2); self.assertTrue(AuditEvent.objects.filter(event_type="artifact_review.approve").exists())
+  with self.assertRaises(ValidationError): decide_review(review_id=review.pk,actor=self.auditor,decision="reject",reason="flip",manifest_sha256="a"*64)
+ def test_blocked_report_cannot_approve(self):
+  blocked=create_review(organization=self.org,actor=self.owner,quarantine_reference="blocked",manifest={"manifest_sha256":"d"*64},report={"status":"blocked_scan","approval_allowed":False,"manifest_sha256":"d"*64})
+  with self.assertRaises(ValidationError): decide_review(review_id=blocked.pk,actor=self.auditor,decision="approve",reason="override",manifest_sha256="d"*64)
+ def test_records_and_events_are_immutable(self):
+  with self.assertRaises(ValidationError): self.review.save()
+  event=self.review.events.first()
+  with self.assertRaises(ValidationError): event.save()
+  with self.assertRaises(ValidationError): event.delete()
