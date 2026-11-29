@@ -94,17 +94,23 @@ def _verify_artifact_binding(*, artifact, organization, file_record, require_cle
     ):
         raise ValidationError("Artifact must have a recorded clean scanner result before human review.")
     try:
-        stored_path = Path(artifact.file.storage.path(artifact.file.name))
-        storage_root = Path(artifact.file.storage.location).resolve()
-        resolved_parent = stored_path.parent.resolve()
-        if not resolved_parent.is_relative_to(storage_root):
-            raise ValidationError("Artifact storage path escaped the configured private root.")
-        stored_name = stored_path.name
+        storage = artifact.file.storage
+        storage_root = Path(storage.location)
+        relative_name = artifact.file.name
+        relative_parts = PurePosixPath(relative_name)
+        if (relative_parts.is_absolute() or not relative_name
+                or any(part in {"", ".", ".."} for part in relative_name.split("/"))
+                or "\\" in relative_name):
+            raise ValidationError("Artifact storage key is not a safe relative path.")
+        stored_path = Path(storage.path(relative_name))
+        expected_path = storage_root.joinpath(*relative_parts.parts)
+        if stored_path != expected_path:
+            raise ValidationError("Artifact storage path is not canonical.")
         mini_manifest = {
             "manifest_version": 1,
             "status": "review_required",
             "files": [{
-                "path": stored_name,
+                "path": relative_name,
                 "extension": stored_path.suffix.lower(),
                 "size_bytes": file_record["size_bytes"],
                 "sha256": file_record["sha256"],
@@ -115,7 +121,7 @@ def _verify_artifact_binding(*, artifact, organization, file_record, require_cle
         }
         canonical = json.dumps(mini_manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
         mini_manifest["manifest_sha256"] = hashlib.sha256(canonical).hexdigest()
-        verify_quarantine_directory(resolved_parent, mini_manifest)
+        verify_quarantine_directory(storage_root, mini_manifest)
     except (OSError, ValueError, NotImplementedError, QuarantineIntegrityError) as exc:
         raise ValidationError("Private artifact bytes could not be verified.") from exc
     return artifact
