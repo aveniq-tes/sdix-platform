@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import re
 
 import dj_database_url
 from dotenv import load_dotenv
@@ -279,7 +280,14 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-# The CMS URL is configurable and must be set to a long random path in production.
-SDIX_CMS_PATH = os.getenv("SDIX_CMS_PATH", "secure-console/").strip("/") + "/"
+# The CMS URL is a discovery deterrent, not an authorization control. Production
+# must provide a high-entropy path; the admin site independently enforces staff
+# authorization and TOTP verification.
+_cms_path = os.getenv("SDIX_CMS_PATH", "").strip("/")
+if not DEBUG and not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", _cms_path):
+    raise RuntimeError(
+        "Production requires SDIX_CMS_PATH to be a 32-128 character random URL-safe path."
+    )
+SDIX_CMS_PATH = (_cms_path or "secure-console") + "/"
 OTP_TOTP_ISSUER = "SDIX Research Platform"
 OTP_ADMIN_HIDE_SENSITIVE_DATA = True
