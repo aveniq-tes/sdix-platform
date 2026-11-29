@@ -39,7 +39,7 @@ class InspectionAPITests(TestCase):
   process_artifact(artifact.pk,FakeScanner())
   artifact.refresh_from_db()
  def start_run(self):
-  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   if response.status_code==201 and response.data['state']=='queued':
    execute_inspection_task.run(response.data['id'])
@@ -134,7 +134,7 @@ class InspectionAPITests(TestCase):
 
  def test_stale_running_inspection_is_reclaimed_and_completed(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
-  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   run=InspectionRun.objects.get(pk=response.data['id'])
   InspectionRun.objects.filter(pk=run.pk).update(
@@ -151,7 +151,7 @@ class InspectionAPITests(TestCase):
 
  def test_recovery_task_redispatches_only_stale_running_jobs(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
-  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   run=InspectionRun.objects.get(pk=response.data['id'])
   InspectionRun.objects.filter(pk=run.pk).update(
