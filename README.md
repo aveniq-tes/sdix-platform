@@ -54,3 +54,10 @@ Readiness API: POST /api/v1/datasets/{dataset_id}/versions/{version_id}/readines
 Policy check: POST /api/v1/datasets/{dataset_id}/policy-checks/. Administrator policy simulation: POST /api/v1/datasets/{dataset_id}/policy-simulations/ with subject_user, action, purpose, and optional dataset_version. Simulation is audit-logged but does not create a PolicyDecision or grant access. Only owners/admins can simulate; API keys require policy.simulate.
 
 Developer API keys are issued through POST /api/v1/organizations/{organization_id}/api-keys/ and returned once. Use Authorization: Bearer <token>. SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
+
+
+## API abuse controls
+
+DRF applies default request limits to anonymous clients, authenticated users, and API keys (per-key bucket). Configure with `SDIX_THROTTLE_ANON_RATE`, `SDIX_THROTTLE_USER_RATE`, and `SDIX_THROTTLE_API_KEY_RATE` (defaults: 30/min, 120/min, and 240/min). Requests exceeding a limit return HTTP 429. Authenticated API-key traffic is limited both by its owning user and by the individual key.
+
+For production or multi-worker deployments, configure a shared Redis cache using `REDIS_URL`; without it, throttling uses process-local memory and limits are not shared across workers or instances. The current synchronous inspection endpoint remains a workload-risk area and should be moved to a managed queue before production-scale use.
