@@ -158,3 +158,14 @@ class ArtifactReviewAPITests(TestCase):
         self.assertEqual(response.status_code, 400)
         blocked.refresh_from_db()
         self.assertEqual(blocked.status, "blocked")
+
+    def test_list_response_is_compact_and_does_not_include_payloads(self):
+        self.client.force_authenticate(self.owner)
+        response = self.client.get(self._list_url())
+        self.assertEqual(response.status_code, 200)
+        item = response.data["results"][0]
+        self.assertEqual(item["gate_status"], "eligible_for_human_review")
+        self.assertEqual(item["event_count"], 1)
+        self.assertNotIn("manifest_snapshot", item)
+        self.assertNotIn("inspection_report", item)
+        self.assertNotIn("events", item)
