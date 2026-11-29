@@ -1,6 +1,5 @@
 from django.db import transaction
 from django.utils import timezone
-import logging
 from rest_framework import generics,permissions,status
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle, ScopedRateThrottle
 from apps.authn.throttling import APIKeyRateThrottle
@@ -14,9 +13,6 @@ from apps.intake.models import Artifact
 from apps.audit.services import record_event
 from .models import Finding,FindingReview,InspectionOutboxEvent,InspectionRun
 from .serializers import FindingReviewSerializer,FindingSerializer,InspectionRunSerializer
-from .tasks import execute_inspection_task
-
-logger=logging.getLogger(__name__)
 WRITE_ROLES={Membership.Role.OWNER,Membership.Role.ADMIN,Membership.Role.MEMBER}
 
 
