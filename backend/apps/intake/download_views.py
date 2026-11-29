@@ -1,6 +1,5 @@
 from pathlib import Path
 
-from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.http import FileResponse
 from rest_framework import permissions
 from rest_framework.exceptions import APIException, NotFound
