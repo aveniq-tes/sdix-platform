@@ -1,15 +1,20 @@
+import logging
 from datetime import timedelta
 
 from celery import shared_task
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
 from .models import InspectionOutboxEvent, InspectionRun
 from .services import execute_inspection, find_stale_inspection_ids
 
+logger = logging.getLogger(__name__)
+
 OUTBOX_MAX_ATTEMPTS = 12
 OUTBOX_BASE_DELAY_SECONDS = 15
 OUTBOX_MAX_DELAY_SECONDS = 15 * 60
+WORKER_HEARTBEAT_CACHE_KEY = "sdix:worker:heartbeat:inspections"
 
 
 @shared_task(name="sdix.worker.healthcheck")
@@ -38,8 +43,11 @@ def dispatch_inspection_outbox_task(batch_size=100):
         with transaction.atomic():
             event = (
                 InspectionOutboxEvent.objects.select_for_update()
-                .filter(pk=event_id, status=InspectionOutboxEvent.Status.PENDING,
-                        next_attempt_at__lte=timezone.now())
+                .filter(
+                    pk=event_id,
+                    status=InspectionOutboxEvent.Status.PENDING,
+                    next_attempt_at__lte=timezone.now(),
+                )
                 .first()
             )
             if event is None:
@@ -86,7 +94,17 @@ def dispatch_inspection_outbox_task(batch_size=100):
 
 @shared_task(name="sdix.inspection.recover_stale")
 def recover_stale_inspections_task():
-    """Re-dispatch inspections whose worker lease has expired."""
+    """Record worker activity and re-dispatch inspections with expired leases."""
+    # Monitoring must never prevent the recovery task from doing its main job.
+    try:
+        cache.set(
+            WORKER_HEARTBEAT_CACHE_KEY,
+            timezone.now().isoformat(),
+            timeout=180,
+        )
+    except Exception:
+        logger.exception("Could not update inspection worker heartbeat")
+
     stale_ids = find_stale_inspection_ids()
     dispatched = 0
     for run_id in stale_ids:
