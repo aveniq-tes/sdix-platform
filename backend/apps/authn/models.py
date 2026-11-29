@@ -23,9 +23,20 @@ class APIKey(models.Model):
         indexes=[models.Index(fields=['organization','created_at'],name='apikey_org_created_idx')]
     @staticmethod
     def hash_secret(secret): return hashlib.sha256(secret.encode('utf-8')).hexdigest()
+
     @property
     def is_valid(self):
-        return bool(self.user.is_active and not self.revoked_at and (not self.expires_at or self.expires_at>timezone.now()) and Membership.objects.filter(organization=self.organization,user=self.user,is_active=True).exists())
+        return bool(
+            self.user.is_active
+            and not self.revoked_at
+            and (not self.expires_at or self.expires_at > timezone.now())
+            and Membership.objects.filter(
+                organization=self.organization,
+                user=self.user,
+                is_active=True,
+                role__in=[Membership.Role.OWNER, Membership.Role.ADMIN],
+            ).exists()
+        )
     def save(self,*args,**kwargs):
         if self._state.adding:
             if not Membership.objects.filter(organization=self.organization,user=self.user,is_active=True,role__in=[Membership.Role.OWNER,Membership.Role.ADMIN]).exists(): raise ValidationError('API keys may only be issued to active organisation owners/admins.')

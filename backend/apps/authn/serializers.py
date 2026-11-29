@@ -6,8 +6,11 @@ VALID_SCOPES = {
     "organizations.read", "datasets.read", "datasets.write", "uploads.create",
     "claims.read", "claims.write", "evidence.write", "reviews.write", "audit.read",
     "grants.read", "grants.manage", "policy.check", "policy.simulate",
+    "policy.change.read", "policy.change.simulate",
     "inspection.read", "inspection.run", "findings.read", "findings.review",
     "passports.read", "passports.create",
+    "lineage.read", "lineage.write", "lineage.map",
+    "readiness.read", "readiness.create",
 }
 
 

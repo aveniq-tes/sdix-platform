@@ -14,6 +14,7 @@ class APIKeyAuthenticationTests(TestCase):
   Membership.objects.create(organization=self.org,user=self.user,role='owner')
   self.dataset=Dataset.objects.create(organization=self.org,name='Key dataset',created_by=self.user)
   self.client=APIClient()
+
  def test_key_creation_endpoint_returns_secret_once(self):
   self.client.force_authenticate(self.user)
   response=self.client.post(f'/api/v1/organizations/{self.org.pk}/api-keys/',{'name':'integration key','scopes':['datasets.read']},format='json')
@@ -24,19 +25,23 @@ class APIKeyAuthenticationTests(TestCase):
   self.client.force_authenticate(None)
   listing=self.client.get(f'/api/v1/organizations/{self.org.pk}/api-keys/',HTTP_AUTHORIZATION=f'Bearer {token}')
   self.assertEqual(listing.status_code,403)
+
  def test_key_authenticates_and_scoped_read_works(self):
   key,token=create_api_key(organization=self.org,user=self.user,name='read key',scopes=['organizations.read','datasets.read'])
   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
   self.assertEqual(response.status_code,200)
   self.assertEqual(key.secret_hash,APIKey.hash_secret(token.split('.',1)[1]))
+
  def test_api_key_without_audit_scope_cannot_read_audit_events(self):
   key,token=create_api_key(organization=self.org,user=self.user,name='dataset-only',scopes=['datasets.read'])
   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/audit-events/',HTTP_AUTHORIZATION=f'Bearer {token}')
   self.assertEqual(response.status_code,403)
+
  def test_read_scope_cannot_write_dataset(self):
   key,token=create_api_key(organization=self.org,user=self.user,name='read only',scopes=['datasets.read'])
   response=self.client.post(f'/api/v1/organizations/{self.org.pk}/datasets/',{'name':'Unauthorized'},format='json',HTTP_AUTHORIZATION=f'Bearer {token}')
   self.assertEqual(response.status_code,403)
+
  def test_revoked_key_is_rejected(self):
   key,token=create_api_key(organization=self.org,user=self.user,name='revocable',scopes=['datasets.read'])
   key.revoked_at=__import__('django.utils.timezone',fromlist=['now']).now();key.save(update_fields=['revoked_at'])
@@ -52,4 +57,47 @@ class APIKeyAuthenticationTests(TestCase):
   key,token=create_api_key(organization=self.org,user=self.user,name='membership',scopes=['datasets.read'])
   Membership.objects.filter(organization=self.org,user=self.user).update(is_active=False)
   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
+  self.assertEqual(response.status_code,401)
+
+ def test_api_key_serializer_accepts_all_required_scopes(self):
+  from .serializers import APIKeyCreateSerializer, VALID_SCOPES
+
+  required_scopes = {
+   "lineage.read",
+   "lineage.write",
+   "lineage.map",
+   "policy.change.read",
+   "policy.change.simulate",
+   "readiness.read",
+   "readiness.create",
+  }
+
+  self.assertTrue(required_scopes.issubset(VALID_SCOPES))
+
+  serializer = APIKeyCreateSerializer(data={
+   "name": "scope validation test",
+   "scopes": sorted(required_scopes),
+  })
+
+  self.assertTrue(serializer.is_valid(), serializer.errors)
+
+
+ def test_role_demotion_invalidates_api_key(self):
+  key,token=create_api_key(
+   organization=self.org,
+   user=self.user,
+   name='demotion test',
+   scopes=['datasets.read'],
+  )
+
+  Membership.objects.filter(
+   organization=self.org,
+   user=self.user,
+  ).update(role=Membership.Role.MEMBER)
+
+  response=self.client.get(
+   f'/api/v1/organizations/{self.org.pk}/datasets/',
+   HTTP_AUTHORIZATION=f'Bearer {token}',
+  )
+
   self.assertEqual(response.status_code,401)
