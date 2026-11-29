@@ -49,6 +49,7 @@ class ArtifactReviewFile(models.Model):
     """Immutable metadata binding one quarantined file to its review manifest."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     review = models.ForeignKey(ArtifactReview, on_delete=models.PROTECT, related_name="files")
+    artifact = models.OneToOneField("intake.Artifact", null=True, blank=True, on_delete=models.PROTECT, related_name="review_file")
     relative_path = models.CharField(max_length=1024)
     extension = models.CharField(max_length=16)
     size_bytes = models.PositiveBigIntegerField()
