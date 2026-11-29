@@ -5,7 +5,7 @@ import django.db.models.deletion
 class Migration(migrations.Migration):
     dependencies = [
         ("artifact_reviews", "0002_artifactreviewfile"),
-        ("intake", "0001_initial"),
+        ("intake", "0002_artifact_human_approval_state"),
     ]
 
     operations = [
