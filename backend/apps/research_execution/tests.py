@@ -107,3 +107,20 @@ class ResearchExecutionPlanningTests(TestCase):
         row.state = ResearchExecution.State.RUNNING
         with self.assertRaises(ValidationError):
             row.save()
+
+    def test_environment_profiles_allow_new_versions_but_not_duplicate_versions(self):
+        first = ExecutionEnvironment.objects.create(
+            organization=self.org, name="Reusable Python", version=1,
+            runtime="python", runtime_version="3.12", created_by=self.user,
+        )
+        second = ExecutionEnvironment.objects.create(
+            organization=self.org, name="Reusable Python", version=2,
+            runtime="python", runtime_version="3.13", created_by=self.user,
+        )
+        self.assertNotEqual(first.pk, second.pk)
+        duplicate = ExecutionEnvironment(
+            organization=self.org, name="Reusable Python", version=2,
+            runtime="python", runtime_version="3.13", created_by=self.user,
+        )
+        with self.assertRaises(ValidationError):
+            duplicate.save()
