@@ -244,3 +244,78 @@ class ExecutionQueueControlPlaneTests(ResearchExecutionPlanningTests):
         event.event_type = "rewritten"
         with self.assertRaises(ValidationError):
             event.save()
+
+
+class ExecutorClaimLeaseProtocolTests(ExecutionQueueControlPlaneTests):
+    def setUp(self):
+        super().setUp()
+        from .attempt_models import issue_executor_credential
+        self.executor, self.executor_token = issue_executor_credential("test-executor")
+        self.executor_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.executor_token}"}
+
+    def test_claim_issues_one_time_token_and_pins_execution_inputs(self):
+        from .attempt_models import ExecutionAttempt
+        execution = self.create_planned_execution()
+        self.client.post(f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/", {}, format="json")
+        client = APIClient()
+        response = client.post("/api/v1/executor/claim/", {"lease_seconds": 90}, format="json", **self.executor_headers)
+        self.assertEqual(response.status_code, 200)
+        attempt = ExecutionAttempt.objects.get(pk=response.data["attempt_id"])
+        self.assertEqual(attempt.state, ExecutionAttempt.State.CLAIMED)
+        self.assertEqual(attempt.executor_identity, self.executor.prefix)
+        self.assertEqual(attempt.snapshot_sha256, execution.snapshot_sha256)
+        self.assertEqual(attempt.environment_sha256, execution.environment_sha256)
+        self.assertNotEqual(attempt.lease_token_sha256, response.data["lease_token"])
+        self.assertEqual(attempt.lease_token_sha256, ExecutionAttempt.hash_lease_token(response.data["lease_token"]))
+        self.assertEqual(attempt.execution.state, ResearchExecution.State.QUEUED)
+
+    def test_claim_requires_valid_executor_credential(self):
+        client = APIClient()
+        response = client.post("/api/v1/executor/claim/", {}, format="json")
+        self.assertEqual(response.status_code, 401)
+        self.executor.revoked_at = __import__("django.utils.timezone", fromlist=["now"]).now()
+        self.executor.save(update_fields=["revoked_at"])
+        response = client.post("/api/v1/executor/claim/", {}, format="json", **self.executor_headers)
+        self.assertEqual(response.status_code, 401)
+
+    def test_claim_returns_no_work_when_queue_empty(self):
+        client = APIClient()
+        response = client.post("/api/v1/executor/claim/", {}, format="json", **self.executor_headers)
+        self.assertEqual(response.status_code, 204)
+
+    def test_heartbeat_extends_lease_and_requires_matching_token_and_identity(self):
+        from .attempt_models import ExecutionAttempt
+        execution = self.create_planned_execution()
+        self.client.post(f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/", {}, format="json")
+        client = APIClient()
+        claim = client.post("/api/v1/executor/claim/", {}, format="json", **self.executor_headers)
+        attempt = ExecutionAttempt.objects.get(pk=claim.data["attempt_id"])
+        old_expiry = attempt.lease_expires_at
+        heartbeat_url = f"/api/v1/executor/attempts/{attempt.pk}/heartbeat/"
+        wrong = client.post(heartbeat_url, {"lease_token": "wrong"}, format="json", **self.executor_headers)
+        self.assertEqual(wrong.status_code, 400)
+        ok = client.post(heartbeat_url, {"lease_token": claim.data["lease_token"], "lease_seconds": 180}, format="json", **self.executor_headers)
+        self.assertEqual(ok.status_code, 200)
+        attempt.refresh_from_db()
+        self.assertGreater(attempt.lease_expires_at, old_expiry)
+        self.assertEqual(attempt.heartbeat_at, attempt.heartbeat_at)
+        self.assertNotIn("lease_token", ok.data)
+
+    def test_executor_cannot_heartbeat_an_attempt_claimed_by_another_executor(self):
+        from .attempt_models import issue_executor_credential
+        execution = self.create_planned_execution()
+        self.client.post(f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/", {}, format="json")
+        client = APIClient()
+        claim = client.post("/api/v1/executor/claim/", {}, format="json", **self.executor_headers)
+        other, token = issue_executor_credential("different-executor")
+        response = client.post(
+            f"/api/v1/executor/attempts/{claim.data['attempt_id']}/heartbeat/",
+            {"lease_token": claim.data["lease_token"]}, format="json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_lease_duration_is_bounded(self):
+        client = APIClient()
+        response = client.post("/api/v1/executor/claim/", {"lease_seconds": 9999}, format="json", **self.executor_headers)
+        self.assertEqual(response.status_code, 400)
