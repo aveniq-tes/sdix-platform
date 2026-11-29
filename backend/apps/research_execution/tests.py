@@ -165,3 +165,82 @@ class ResearchExecutionPlanningTests(TestCase):
             "entrypoint": "run.py", "parameters": {},
         }, format="json", **headers)
         self.assertEqual(execution.status_code, 403)
+
+
+class ExecutionQueueControlPlaneTests(ResearchExecutionPlanningTests):
+    def create_planned_execution(self):
+        env = ExecutionEnvironment.objects.create(
+            organization=self.org, name="Queue Python", runtime="python",
+            runtime_version="3.12", created_by=self.user,
+        )
+        return ResearchExecution.objects.create(
+            project=self.project, snapshot=self.snapshot, environment=env,
+            snapshot_sha256=self.snapshot.manifest_sha256, entrypoint="main.py",
+            requested_by=self.user,
+        )
+
+    def test_queue_endpoint_creates_attempt_and_append_only_event_without_dispatch(self):
+        from .models import ExecutionAttempt, ExecutionEvent
+        execution = self.create_planned_execution()
+        response = self.client.post(
+            f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/",
+            {}, format="json",
+        )
+        self.assertEqual(response.status_code, 202)
+        execution.refresh_from_db()
+        attempt = ExecutionAttempt.objects.get(execution=execution)
+        self.assertEqual(execution.state, ResearchExecution.State.QUEUED)
+        self.assertEqual(attempt.state, ExecutionAttempt.State.QUEUED)
+        self.assertEqual(attempt.snapshot_sha256, self.snapshot.manifest_sha256)
+        self.assertEqual(attempt.environment_sha256, execution.environment.profile_sha256)
+        self.assertEqual(response.data["dispatch_status"], "not_dispatched")
+        self.assertEqual(ExecutionEvent.objects.filter(execution=execution, event_type="execution.queued").count(), 1
+
+    def test_queueing_twice_is_rejected_and_does_not_create_duplicate_attempts(self):
+        from .models import ExecutionAttempt
+        execution = self.create_planned_execution()
+        url = f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/"
+        self.assertEqual(self.client.post(url, {}, format="json").status_code, 202)
+        second = self.client.post(url, {}, format="json")
+        self.assertEqual(second.status_code, 400)
+        self.assertEqual(ExecutionAttempt.objects.filter(execution=execution).count(), 1)
+
+    def test_auditor_cannot_queue_execution(self):
+        execution = self.create_planned_execution()
+        auditor = User.objects.create_user(username="queue-auditor", password="Strong-test-password-123")
+        Membership.objects.create(organization=self.org, user=auditor, role=Membership.Role.AUDITOR)
+        self.client.force_authenticate(auditor)
+        response = self.client.post(
+            f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/",
+            {}, format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+        execution.refresh_from_db()
+        self.assertEqual(execution.state, ResearchExecution.State.PLANNED)
+
+    def test_attempt_inputs_are_immutable_and_terminal_attempt_cannot_be_modified(self):
+        from .models import ExecutionAttempt
+        execution = self.create_planned_execution()
+        attempt = ExecutionAttempt.objects.create(
+            execution=execution, attempt_number=1,
+            snapshot_sha256=execution.snapshot_sha256,
+            environment_sha256=execution.environment_sha256,
+        )
+        attempt.executor_identity = "executor-01"
+        attempt.save()
+        attempt.state = ExecutionAttempt.State.CANCELLED
+        attempt.save()
+        attempt.error_code = "changed-after-terminal"
+        with self.assertRaises(ValidationError):
+            attempt.save()
+
+    def test_execution_events_are_append_only(self):
+        from .models import ExecutionEvent
+        execution = self.create_planned_execution()
+        event = ExecutionEvent.objects.create(
+            execution=execution, event_type="execution.requested",
+            actor_type="user", actor_identity=str(self.user.pk), metadata={},
+        )
+        event.event_type = "rewritten"
+        with self.assertRaises(ValidationError):
+            event.save()
