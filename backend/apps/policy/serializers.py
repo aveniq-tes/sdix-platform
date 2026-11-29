@@ -53,6 +53,10 @@ class AccessGrantSerializer(serializers.ModelSerializer):
         evidence = data.get("evidence_item")
         if evidence and evidence.organization_id != org.pk:
             raise serializers.ValidationError({"evidence_item": "Evidence belongs to another organisation."})
+        if evidence and evidence.dataset_id and evidence.dataset_id != dataset.pk:
+            raise serializers.ValidationError({"evidence_item": "Evidence belongs to another dataset."})
+        if evidence and evidence.dataset_version_id and evidence.dataset_version_id != (version.pk if version else None):
+            raise serializers.ValidationError({"evidence_item": "Evidence version must match the grant version scope."})
         starts = data.get("starts_at") or timezone.now()
         if data.get("expires_at") and data["expires_at"] <= starts:
             raise serializers.ValidationError({"expires_at": "Expiry must be later than the start date."})
