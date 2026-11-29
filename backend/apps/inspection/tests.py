@@ -1,3 +1,4 @@
+import hashlib
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -188,6 +189,7 @@ class InspectionTenantSecurityTests(TestCase):
   self.version_b=DatasetVersion.objects.create(dataset=self.dataset_b,version_number=1,label='Beta v1',created_by=self.beta)
 
   content=b'a,b\\n1,2\\n'
+  content=b'a,b\n1,2\n'
   self.artifact_b=Artifact.objects.create(
    dataset_version=self.version_b,
    file=SimpleUploadedFile('private.csv',content,content_type='text/csv'),
