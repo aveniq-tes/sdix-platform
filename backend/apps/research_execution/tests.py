@@ -319,3 +319,18 @@ class ExecutorClaimLeaseProtocolTests(ExecutionQueueControlPlaneTests):
         client = APIClient()
         response = client.post("/api/v1/executor/claim/", {"lease_seconds": 9999}, format="json", **self.executor_headers)
         self.assertEqual(response.status_code, 400)
+
+    def test_claimed_attempt_cannot_replace_lease_token_or_executor(self):
+        from .attempt_models import ExecutionAttempt
+        execution = self.create_planned_execution()
+        self.client.post(f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/", {}, format="json")
+        client = APIClient()
+        claim = client.post("/api/v1/executor/claim/", {}, format="json", **self.executor_headers)
+        attempt = ExecutionAttempt.objects.get(pk=claim.data["attempt_id"])
+        attempt.lease_token_sha256 = "0" * 64
+        with self.assertRaises(ValidationError):
+            attempt.save()
+        attempt.refresh_from_db()
+        attempt.executor_identity = "other-executor"
+        with self.assertRaises(ValidationError):
+            attempt.save()
