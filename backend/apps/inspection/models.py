@@ -22,6 +22,7 @@ class InspectionRun(models.Model):
     config=models.JSONField(default=dict,blank=True)
     summary=models.JSONField(default=dict,blank=True)
     error_code=models.CharField(max_length=80,blank=True)
+    attempt_count=models.PositiveSmallIntegerField(default=0)
     created_at=models.DateTimeField(auto_now_add=True)
     started_at=models.DateTimeField(null=True,blank=True)
     finished_at=models.DateTimeField(null=True,blank=True)

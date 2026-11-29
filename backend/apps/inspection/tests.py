@@ -2,6 +2,8 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.utils import timezone
+from datetime import timedelta
 from unittest.mock import patch
 from rest_framework.test import APIClient
 from apps.organizations.models import Membership,Organization
@@ -9,7 +11,7 @@ from apps.datasets.models import Dataset,DatasetVersion
 from apps.intake.models import Artifact
 from apps.intake.management.commands.scan_quarantine import process_artifact
 from .models import Finding,InspectionRun
-from .tasks import execute_inspection_task
+from .tasks import execute_inspection_task, recover_stale_inspections_task
 from .serializers import InspectionRunSerializer
 
 User=get_user_model()
@@ -107,6 +109,38 @@ class InspectionAPITests(TestCase):
    finding=Finding.objects.create(run_id=run.data['id'],code='test',category='test',severity='low',title='Test finding',description='Testing')
   response=self.client.post(f'/api/v1/findings/{finding.pk}/reviews/',{'status':'acknowledged','rationale':'Reviewed'},format='json')
   self.assertEqual(response.status_code,201)
+
+
+ def test_stale_running_inspection_is_reclaimed_and_completed(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  run=InspectionRun.objects.get(pk=response.data['id'])
+  InspectionRun.objects.filter(pk=run.pk).update(
+   state=InspectionRun.State.RUNNING,
+   started_at=timezone.now()-timedelta(minutes=11),
+   attempt_count=1,
+  )
+  with patch('apps.inspection.services.inspect_artifact',return_value=({'format':'csv','record_count':1},[])):
+   result=execute_inspection_task.run(str(run.pk))
+  run.refresh_from_db()
+  self.assertEqual(result,'completed')
+  self.assertEqual(run.state,InspectionRun.State.COMPLETED)
+  self.assertEqual(run.attempt_count,2)
+
+ def test_recovery_task_redispatches_only_stale_running_jobs(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  run=InspectionRun.objects.get(pk=response.data['id'])
+  InspectionRun.objects.filter(pk=run.pk).update(
+   state=InspectionRun.State.RUNNING,
+   started_at=timezone.now()-timedelta(minutes=11),
+  )
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async') as dispatch:
+   result=recover_stale_inspections_task.run()
+  self.assertEqual(result,{'dispatched':1})
+  dispatch.assert_called_once()
 
 
 class InspectionTenantSecurityTests(TestCase):

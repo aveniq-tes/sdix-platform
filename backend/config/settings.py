@@ -244,4 +244,14 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_ROUTES = {
     "sdix.inspection.execute": {"queue": "inspections"},
     "sdix.worker.healthcheck": {"queue": "inspections"},
+    "sdix.inspection.recover_stale": {"queue": "inspections"},
+}
+
+# Recheck abandoned running inspections once per minute. The recovery task
+# only re-dispatches jobs whose 10-minute execution lease has expired.
+CELERY_BEAT_SCHEDULE = {
+    "recover-stale-inspections-every-minute": {
+        "task": "sdix.inspection.recover_stale",
+        "schedule": 60.0,
+    },
 }

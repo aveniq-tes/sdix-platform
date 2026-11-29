@@ -20,7 +20,9 @@ From the repository root, after installing `requirements.txt` and configuring th
 
     celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q inspections
 
-The worker consumes the dedicated `inspections` queue. The health-check task is routed to the same queue.
+The worker consumes the dedicated `inspections` queue. The health-check and recovery tasks are routed to the same queue. Start Celery Beat in a separate process so scheduled recovery runs:
+
+    celery -A config.celery:app beat --loglevel=INFO
 
 ## Inspection lifecycle
 
@@ -30,6 +32,12 @@ The worker consumes the dedicated `inspections` queue. The health-check task is 
 4. The API responds with the queued run; it does not inspect the file inside the request.
 5. A worker claims the run, changes it to `running`, executes the inspector, and persists findings and summary.
 6. Clients poll the existing `GET /api/v1/inspection-runs/<run-id>/` endpoint for state and results.
+
+## Worker crash recovery
+
+Each inspection attempt records its start time and increments `attempt_count`. Celery Beat runs `sdix.inspection.recover_stale` every 60 seconds. It re-dispatches jobs that have remained `running` for at least 10 minutes. The worker claims a stale job under a database row lock, so duplicate recovery messages cannot start concurrent attempts. A maximum of three attempts is allowed; a job that repeatedly loses its worker is marked failed with `worker_lost_max_attempts`. The hard Celery task limit is five minutes, below the ten-minute stale threshold.
+
+Inspection findings and the completed state are committed in one database transaction. If the worker dies during result persistence, that transaction rolls back, allowing a later attempt without duplicating findings. Worker and Beat processes must both be running for automatic recovery.
 
 If dispatch fails, SDIX records the run as `failed` with `worker_dispatch_failed` and returns HTTP 503 with the persisted run details.
 
