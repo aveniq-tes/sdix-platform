@@ -44,6 +44,7 @@ class ExecutionEnvironment(models.Model):
     dependencies = models.JSONField(default=dict, blank=True)
     hardware_profile = models.JSONField(default=dict, blank=True)
     environment_variable_names = models.JSONField(default=list, blank=True)
+    profile_sha256 = models.CharField(max_length=64, editable=False)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sdix_execution_environments_created")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -83,9 +84,33 @@ class ExecutionEnvironment(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    def profile_manifest(self):
+        return {
+            "organization_id": str(self.organization_id),
+            "name": self.name,
+            "version": self.version,
+            "description": self.description,
+            "runtime": self.runtime,
+            "runtime_version": self.runtime_version,
+            "container_image": self.container_image,
+            "container_image_digest": self.container_image_digest,
+            "source_repository_url": self.source_repository_url,
+            "source_revision": self.source_revision,
+            "dependency_lock_uri": self.dependency_lock_uri,
+            "dependency_lock_sha256": self.dependency_lock_sha256,
+            "dependencies": self.dependencies,
+            "hardware_profile": self.hardware_profile,
+            "environment_variable_names": self.environment_variable_names,
+        }
+
+    def calculate_profile_sha256(self):
+        payload = json.dumps(self.profile_manifest(), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise ValidationError("Execution environments are immutable. Create a new environment version instead.")
+        self.profile_sha256 = self.calculate_profile_sha256()
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -110,6 +135,7 @@ class ResearchExecution(models.Model):
     snapshot = models.ForeignKey("research_activity.ReproducibilitySnapshot", on_delete=models.PROTECT, related_name="executions")
     environment = models.ForeignKey(ExecutionEnvironment, on_delete=models.PROTECT, related_name="executions")
     snapshot_sha256 = models.CharField(max_length=64)
+    environment_sha256 = models.CharField(max_length=64)
     entrypoint = models.CharField(max_length=500)
     parameters = models.JSONField(default=dict, blank=True)
     state = models.CharField(max_length=16, choices=State.choices, default=State.PLANNED)
@@ -136,6 +162,8 @@ class ResearchExecution(models.Model):
             errors["environment"] = "Execution environment must belong to the project's organisation."
         if self.snapshot_id and self.snapshot_sha256 != self.snapshot.manifest_sha256:
             errors["snapshot_sha256"] = "Execution must preserve the selected snapshot's exact checksum."
+        if self.environment_id and self.environment_sha256 != self.environment.profile_sha256:
+            errors["environment_sha256"] = "Execution must preserve the selected environment profile's exact checksum."
         if not isinstance(self.parameters, dict):
             errors["parameters"] = "Execution parameters must be a JSON object."
         else:
@@ -150,13 +178,15 @@ class ResearchExecution(models.Model):
 
     def save(self, *args, **kwargs):
         if self._state.adding:
+            if self.environment_id:
+                self.environment_sha256 = self.environment.profile_sha256
             self.full_clean()
         else:
             previous = type(self).objects.filter(pk=self.pk).first()
             if previous is None:
                 raise ValidationError("Execution record not found.")
             immutable_fields = [
-                "project_id", "snapshot_id", "environment_id", "snapshot_sha256",
+                "project_id", "snapshot_id", "environment_id", "snapshot_sha256", "environment_sha256",
                 "entrypoint", "parameters", "requested_by_id", "created_at",
             ]
             if any(getattr(previous, field) != getattr(self, field) for field in immutable_fields):
