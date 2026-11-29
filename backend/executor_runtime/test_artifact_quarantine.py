@@ -40,10 +40,11 @@ class ArtifactQuarantineTests(unittest.TestCase):
 
     def test_rejects_executable_and_archive_types(self):
         for ext in (".py", ".exe", ".zip", ".tar.gz"):
-            p = self.outputs / ("unsafe" + ext)
-            p.write_bytes(b"unsafe")
+            isolated = self.base / ("out-" + ext.replace(".", "_"))
+            isolated.mkdir()
+            (isolated / ("unsafe" + ext)).write_bytes(b"unsafe")
             with self.subTest(ext=ext), self.assertRaises(StagingError):
-                quarantine_artifacts(self.outputs, self.parent)
+                quarantine_artifacts(isolated, self.parent)
 
     def test_rejects_symlinks(self):
         (self.outputs / "link.txt").symlink_to(self.base / "outside")
