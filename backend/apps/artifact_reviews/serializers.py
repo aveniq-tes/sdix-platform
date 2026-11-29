@@ -39,16 +39,28 @@ class ArtifactReviewSerializer(serializers.ModelSerializer):
     created_by_username = serializers.CharField(
         source="created_by.username", read_only=True, default=None
     )
+    gate_status = serializers.CharField(
+        source="inspection_report.status", read_only=True, default="unknown"
+    )
+    approval_allowed = serializers.SerializerMethodField()
+    file_count = serializers.SerializerMethodField()
     events = ArtifactReviewEventSerializer(many=True, read_only=True)
 
     class Meta:
         model = ArtifactReview
         fields = [
-            "id", "status", "manifest_sha256", "manifest_snapshot",
-            "inspection_report", "created_by_username", "created_at",
-            "updated_at", "events",
+            "id", "status", "manifest_sha256", "gate_status", "approval_allowed",
+            "file_count", "created_by_username", "created_at", "updated_at",
+            "events",
         ]
         read_only_fields = fields
+
+    def get_approval_allowed(self, obj):
+        return obj.inspection_report.get("approval_allowed") is True
+
+    def get_file_count(self, obj):
+        files = obj.manifest_snapshot.get("files", [])
+        return len(files) if isinstance(files, list) else None
 
 
 class ArtifactReviewDecisionSerializer(serializers.Serializer):
