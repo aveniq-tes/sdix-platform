@@ -165,7 +165,16 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
-    "DEFAULT_THROTTLE_CLASSES": [\n        "rest_framework.throttling.AnonRateThrottle",\n        "rest_framework.throttling.UserRateThrottle",\n        "apps.authn.throttling.APIKeyRateThrottle",\n    ],\n    "DEFAULT_THROTTLE_RATES": {\n        "anon": os.getenv("SDIX_THROTTLE_ANON_RATE", "30/min"),\n        "user": os.getenv("SDIX_THROTTLE_USER_RATE", "120/min"),\n        "api_key": os.getenv("SDIX_THROTTLE_API_KEY_RATE", "240/min"),\n    },\n    "DEFAULT_PERMISSION_CLASSES": [
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "apps.authn.throttling.APIKeyRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("SDIX_THROTTLE_ANON_RATE", "30/min"),
+        "user": os.getenv("SDIX_THROTTLE_USER_RATE", "120/min"),
+        "api_key": os.getenv("SDIX_THROTTLE_API_KEY_RATE", "240/min"),
+    },\n    "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
         "apps.authn.permissions.APIKeyScopePermission",
     ],
