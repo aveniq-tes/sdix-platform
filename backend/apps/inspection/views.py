@@ -1,5 +1,7 @@
 from django.db import transaction
 from rest_framework import generics,permissions,status
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle, ScopedRateThrottle
+from apps.authn.throttling import APIKeyRateThrottle
 from rest_framework.exceptions import NotFound,PermissionDenied
 from rest_framework.response import Response
 from apps.authn.models import APIKey
@@ -54,6 +56,8 @@ def get_run(request,run_id):
 
 class InspectionRunListCreateView(generics.GenericAPIView):
     serializer_class=InspectionRunSerializer
+    throttle_classes = [AnonRateThrottle, UserRateThrottle, APIKeyRateThrottle, ScopedRateThrottle]
+    throttle_scope = "inspection"
     permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     required_scopes={'GET':['inspection.read'],'POST':['inspection.run']}
     def get(self,request,dataset_id,version_id):

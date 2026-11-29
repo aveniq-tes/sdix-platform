@@ -101,3 +101,20 @@ class APIKeyAuthenticationTests(TestCase):
   )
 
   self.assertEqual(response.status_code,401)
+
+
+class APIKeyThrottleTests(TestCase):
+ def setUp(self):
+  self.user=User.objects.create_user(username='throttle-owner',password='Strong-password-123')
+  self.org=Organization.objects.create(name='Throttle org',slug='throttle-org')
+  Membership.objects.create(organization=self.org,user=self.user,role='owner')
+ def test_api_key_throttle_uses_key_identity_and_skips_session_auth(self):
+  from rest_framework.test import APIRequestFactory
+  from .throttling import APIKeyRateThrottle
+  key, token = create_api_key(organization=self.org,user=self.user,name='throttle key',scopes=['datasets.read'])
+  request = APIRequestFactory().get('/api/v1/')
+  throttle = APIKeyRateThrottle()
+  request.auth = key
+  self.assertEqual(throttle.get_cache_key(request, None), throttle.cache_format % {'scope':'api_key','ident':str(key.pk)})
+  request.auth = None
+  self.assertIsNone(throttle.get_cache_key(request, None))
