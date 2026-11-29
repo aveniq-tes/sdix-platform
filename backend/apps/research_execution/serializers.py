@@ -7,14 +7,14 @@ class ExecutionEnvironmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExecutionEnvironment
         fields = [
-            "id", "name", "version", "description", "runtime", "runtime_version",
+            "id", "name", "version", "description", "runtime", "runtime_version", "profile_sha256",
             "container_image", "container_image_digest",
             "source_repository_url", "source_revision",
             "dependency_lock_uri", "dependency_lock_sha256",
             "dependencies", "hardware_profile", "environment_variable_names",
             "created_by", "created_at",
         ]
-        read_only_fields = ["id", "created_by", "created_at"]
+        read_only_fields = ["id", "profile_sha256", "created_by", "created_at"]
 
 
 class ResearchExecutionSerializer(serializers.ModelSerializer):
@@ -30,7 +30,7 @@ class ResearchExecutionSerializer(serializers.ModelSerializer):
             "requested_by", "created_at", "started_at", "finished_at",
         ]
         read_only_fields = [
-            "id", "snapshot_sha256", "state", "output_manifest", "error_code",
+            "id", "snapshot_sha256", "environment_sha256", "state", "output_manifest", "error_code",
             "executor_name", "executor_version", "requested_by",
             "created_at", "started_at", "finished_at",
         ]
