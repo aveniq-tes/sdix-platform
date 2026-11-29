@@ -238,6 +238,48 @@ class PolicyEngineAPITests(TestCase):
         )
 
 
+    def test_policy_change_simulation_detail_requires_owner_or_admin(self):
+        evidence = EvidenceItem.objects.create(
+            organization=self.org,
+            dataset=self.dataset,
+            kind="agreement_reference",
+            title="Policy change evidence",
+            description="Evidence reference",
+            created_by=self.owner,
+        )
+        created = self.client.post(
+            f"/api/v1/organizations/{self.org.pk}/policy-change-simulations/",
+            {
+                "operation": "grant",
+                "dataset": str(self.dataset.pk),
+                "subject_user": str(self.external.pk),
+                "action": "model.train",
+                "purpose": "model_training",
+                "evidence_item": str(evidence.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201)
+        detail_url = f"/api/v1/policy-change-simulations/{created.data['id']}/"
+
+        member = User.objects.create_user(username="policy-change-member", password="Strong-password-123")
+        auditor = User.objects.create_user(username="policy-change-auditor", password="Strong-password-123")
+        Membership.objects.create(organization=self.org, user=member, role=Membership.Role.MEMBER)
+        Membership.objects.create(organization=self.org, user=auditor, role=Membership.Role.AUDITOR)
+
+        for restricted_user in (member, auditor):
+            with self.subTest(role=restricted_user.username):
+                self.client.force_authenticate(restricted_user)
+                response = self.client.get(detail_url)
+                self.assertEqual(response.status_code, 404)
+
+        for privileged_user in (self.owner, self.admin):
+            with self.subTest(role=privileged_user.username):
+                self.client.force_authenticate(privileged_user)
+                response = self.client.get(detail_url)
+                self.assertEqual(response.status_code, 200)
+
+
 class PolicyTenantSecurityTests(TestCase):
     def setUp(self):
         from apps.authn.services import create_api_key
