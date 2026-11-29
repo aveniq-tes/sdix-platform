@@ -130,12 +130,12 @@ def stage_dataset(
             source = _source_file(root, relative)
             target = staging_dir.joinpath(*relative.parts)
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            for directory in (target.parent,):
-                try:
-                    os.chmod(directory, 0o700)
-                except OSError:
-                    pass
-            remaining_budget = max_total_bytes - total\n            size, digest = _copy_hash(source, target, min(max_file_bytes, remaining_budget))
+            current_dir = staging_dir
+            for part in relative.parts[:-1]:
+                current_dir = current_dir / part
+                os.chmod(current_dir, 0o700)
+            remaining_budget = max_total_bytes - total
+            size, digest = _copy_hash(source, target, min(max_file_bytes, remaining_budget))
             total += size
             if total > max_total_bytes:
                 raise StagingError("Dataset exceeds configured total size limit.")
