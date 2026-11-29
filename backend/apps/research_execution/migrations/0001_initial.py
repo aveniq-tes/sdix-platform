@@ -20,6 +20,7 @@ class Migration(migrations.Migration):
             fields=[
                 ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
                 ("name", models.CharField(max_length=120)),
+                ("version", models.PositiveIntegerField(default=1)),
                 ("description", models.TextField(blank=True, max_length=2000)),
                 ("runtime", models.CharField(max_length=16, choices=[("python", "Python"), ("r", "R"), ("container", "Container")])),
                 ("runtime_version", models.CharField(max_length=80)),
@@ -40,7 +41,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="executionenvironment",
-            constraint=models.UniqueConstraint(fields=("organization", "name"), name="exec_env_org_name_unique"),
+            constraint=models.UniqueConstraint(fields=("organization", "name", "version"), name="exec_env_org_name_version_uniq"),
+        ),
+        migrations.AddConstraint(
+            model_name="executionenvironment",
+            constraint=models.CheckConstraint(condition=models.Q(("version__gte", 1)), name="exec_env_version_positive"),
         ),
         migrations.CreateModel(
             name="ResearchExecution",
