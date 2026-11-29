@@ -62,8 +62,6 @@ class ArtifactScanStatusView(APIView):
                 "state": artifact.state,
                 "created_at": artifact.created_at,
                 "updated_at": artifact.updated_at,
-                "scanner_name": artifact.scanner_name or None,
-                "scanner_version": artifact.scanner_version or None,
             }
         )
 
