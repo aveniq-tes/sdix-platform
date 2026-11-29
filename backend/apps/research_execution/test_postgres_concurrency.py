@@ -183,6 +183,7 @@ class PostgresExecutorConcurrencyTests(TransactionTestCase):
         attempt.refresh_from_db()
         attempt.execution.refresh_from_db()
 
+        self.assertFalse(isinstance(results[1], Exception), results[1])
         heartbeat_succeeded = not isinstance(results[0], Exception)
         if heartbeat_succeeded:
             self.assertEqual(attempt.state, ExecutionAttempt.State.CLAIMED)
@@ -230,7 +231,9 @@ class PostgresExecutorConcurrencyTests(TransactionTestCase):
         else:
             self.assertIsInstance(results[0], ValidationError)
             self.assertFalse(isinstance(results[1], Exception))
-            self.assertEqual(attempt.state, ExecutionAttempt.State.CANCELLED)
+            # request_cancel marks the execution CANCELLING; the running
+            # attempt remains RUNNING until the executor acknowledges.
+            self.assertEqual(attempt.state, ExecutionAttempt.State.RUNNING)
             self.assertEqual(attempt.execution.state, ResearchExecution.State.CANCELLING)
             acknowledge_cancel(credential, attempt.pk, claim["lease_token"])
             attempt.refresh_from_db()
