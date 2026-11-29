@@ -94,11 +94,16 @@ class ExecutionEvent(models.Model):
         ordering = ["created_at", "id"]
         indexes = [models.Index(fields=["execution", "created_at"], name="exec_event_exec_time_idx")]
 
+    def clean(self):
+        if self.attempt_id and self.execution_id and self.attempt.execution_id != self.execution_id:
+            raise ValidationError({"attempt": "Event attempt must belong to the same execution."})
+        if not isinstance(self.metadata, dict):
+            raise ValidationError({"metadata": "Event metadata must be an object."})
+
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise ValidationError("Execution events are append-only.")
-        if not isinstance(self.metadata, dict):
-            raise ValidationError({"metadata": "Event metadata must be an object."})
+        self.full_clean()
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
