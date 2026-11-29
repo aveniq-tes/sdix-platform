@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feature/research-reproducibility-snapshots]
+    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture]
 
 jobs:
   checks:
