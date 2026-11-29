@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     "apps.organizations",
     "apps.datasets",
     "apps.projects",
+    "apps.research_activity",
     "apps.audit",
     "apps.intake",
     "apps.evidence",
