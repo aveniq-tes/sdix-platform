@@ -25,7 +25,7 @@ class ReproducibilitySnapshot(models.Model):
 
     @staticmethod
     def digest_manifest(manifest):
-        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def save(self, *args, **kwargs):
