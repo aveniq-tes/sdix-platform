@@ -1,66 +1,60 @@
 from rest_framework import serializers
 
-from .models import ArtifactReview, ArtifactReviewEvent
+from .models import ArtifactReview, ArtifactReviewEvent, ArtifactReviewFile
+
+
+class ArtifactReviewFileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ArtifactReviewFile
+        fields = ["id", "relative_path", "extension", "size_bytes", "sha256", "created_at"]
+        read_only_fields = fields
 
 
 class ArtifactReviewEventSerializer(serializers.ModelSerializer):
-    actor_username = serializers.CharField(
-        source="actor.username", read_only=True, default=None
-    )
+    actor_username = serializers.CharField(source="actor.username", read_only=True, default=None)
 
     class Meta:
         model = ArtifactReviewEvent
-        fields = [
-            "id", "event_type", "from_status", "to_status", "reason",
-            "manifest_sha256", "metadata", "actor_username", "created_at",
-        ]
+        fields = ["id", "event_type", "from_status", "to_status", "reason", "manifest_sha256", "metadata", "actor_username", "created_at"]
         read_only_fields = fields
 
 
 class ArtifactReviewListSerializer(serializers.ModelSerializer):
-    created_by_username = serializers.CharField(
-        source="created_by.username", read_only=True, default=None
-    )
-    gate_status = serializers.CharField(
-        source="inspection_report.status", read_only=True, default="unknown"
-    )
-    event_count = serializers.IntegerField(source="events.count", read_only=True)
+    created_by_username = serializers.CharField(source="created_by.username", read_only=True, default=None)
+    gate_status = serializers.CharField(source="inspection_report.status", read_only=True, default="unknown")
+    event_count = serializers.SerializerMethodField()
+    file_count = serializers.SerializerMethodField()
+
+    def get_event_count(self, obj):
+        return obj.events.count()
+
+    def get_file_count(self, obj):
+        return obj.files.count()
 
     class Meta:
         model = ArtifactReview
-        fields = [
-            "id", "status", "manifest_sha256", "gate_status", "event_count",
-            "created_by_username", "created_at", "updated_at",
-        ]
+        fields = ["id", "status", "manifest_sha256", "gate_status", "event_count", "file_count", "created_by_username", "created_at", "updated_at"]
         read_only_fields = fields
 
 
 class ArtifactReviewSerializer(serializers.ModelSerializer):
-    created_by_username = serializers.CharField(
-        source="created_by.username", read_only=True, default=None
-    )
-    gate_status = serializers.CharField(
-        source="inspection_report.status", read_only=True, default="unknown"
-    )
+    created_by_username = serializers.CharField(source="created_by.username", read_only=True, default=None)
+    gate_status = serializers.CharField(source="inspection_report.status", read_only=True, default="unknown")
     approval_allowed = serializers.SerializerMethodField()
     file_count = serializers.SerializerMethodField()
+    files = ArtifactReviewFileSerializer(many=True, read_only=True)
     events = ArtifactReviewEventSerializer(many=True, read_only=True)
 
     class Meta:
         model = ArtifactReview
-        fields = [
-            "id", "status", "manifest_sha256", "gate_status", "approval_allowed",
-            "file_count", "created_by_username", "created_at", "updated_at",
-            "events",
-        ]
+        fields = ["id", "status", "manifest_sha256", "gate_status", "approval_allowed", "file_count", "files", "created_by_username", "created_at", "updated_at", "events"]
         read_only_fields = fields
+
+    def get_file_count(self, obj):
+        return obj.files.count()
 
     def get_approval_allowed(self, obj):
         return obj.inspection_report.get("approval_allowed") is True
-
-    def get_file_count(self, obj):
-        files = obj.manifest_snapshot.get("files", [])
-        return len(files) if isinstance(files, list) else None
 
 
 class ArtifactReviewDecisionSerializer(serializers.Serializer):
