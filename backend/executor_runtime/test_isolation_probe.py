@@ -14,7 +14,8 @@ class IsolationProbeTests(unittest.TestCase):
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m",
         ):
             self.assertIn(flag, cmd)
-        self.assertIn("--entrypoint=python", cmd)\n        self.assertEqual(cmd[-2:], ["-c", WORKLOAD])
+        self.assertIn("--entrypoint=python", cmd)
+        self.assertEqual(cmd[-2:], ["-c", WORKLOAD])
 
     def test_rejects_mutable_or_invalid_images(self):
         for image in ("python:latest", "python:3", "python@sha256:bad"):
