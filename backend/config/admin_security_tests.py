@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -18,7 +19,7 @@ class HiddenCMSAccessTests(TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_cms_requires_authentication(self):
-        response = self.client.get("/secure-console/")
+        response = self.client.get(f"/{settings.SDIX_CMS_PATH}")
         self.assertIn(response.status_code, (302, 403))
         self.assertNotEqual(response.status_code, 200)
 
