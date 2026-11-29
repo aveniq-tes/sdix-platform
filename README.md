@@ -1,226 +1,75 @@
-from pathlib import Path
-import os
+# SDIX Platform
 
-import dj_database_url
-from dotenv import load_dotenv
+Secure Data Intelligence & Exchange: secure dataset intake, inspection, evidence, rights-aware governance, provenance, and controlled exchange.
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-REPOSITORY_ROOT = BASE_DIR.parent
+**Current status:** tenant registry, scoped API authentication, secure quarantine/scanning workflow, evidence/claim review, purpose-bound policy grants, structured inspection, Trust Passport foundations, administrator policy simulation, Dataset Readiness Assessment Engine, OpenLineage ingestion/mapping, official Python-client interoperability, lineage coverage intelligence, Trust Passport readiness/lineage integration, and policy-change impact simulator are committed. GitHub Actions verified 87 automated tests, Django checks, migration drift checks, and migrations on 27 November 2026; local Codespaces verification remains outstanding.
 
-# Load local environment configuration. Production environments should inject
-# variables through their platform's secret/environment management.
-load_dotenv(REPOSITORY_ROOT / ".env")
+## Principles
+- Security/privacy by default; tenant boundaries enforced server-side.
+- Uploaded files are untrusted.
+- Dataset versions are immutable.
+- Evidence and audit records are append-oriented.
+- Data access is not blanket permission for every purpose.
+- AI agents use scoped tools, never unrestricted shell or file access.
+- Distinguish findings, inference, confidence, verified causes, and uncertainty.
+- Policy simulations are previews, not authorizations; re-check at execution time.
 
-DEBUG = os.getenv("DJANGO_DEBUG", "false").strip().lower() in {"1", "true", "yes"}
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "")
+## Layout
+- backend/config: Django project configuration
+- backend/apps/organizations: organisations and memberships
+- backend/apps/datasets: dataset registry and versioning
+- backend/apps/audit: append-only audit records and tenant audit API
+- backend/apps/intake: private quarantine upload endpoint (CSV/JSON/TXT)
+- backend/apps/evidence: claim/evidence records and review assessment APIs
+- backend/apps/policy: purpose-bound grants, approval/revocation, decisions, access preview, and policy-change preflight simulation
+- backend/apps/authn: hashed scoped API keys, issuance, expiry, revocation
+- backend/apps/inspection: bounded CSV/JSON inspection, findings and review API
+- backend/apps/passport: versioned evidence-backed Trust Passport snapshots
+- backend/apps/readiness: deterministic purpose-specific readiness assessment snapshots
+- backend/apps/lineage: OpenLineage receiver, explicit dataset mapping, and coverage intelligence
+- docs: architecture decisions, competitive research, and roadmap
 
-if not SECRET_KEY:
-    if not DEBUG:
-        raise RuntimeError("DJANGO_SECRET_KEY must be configured when DEBUG is false.")
-    SECRET_KEY = "local-development-only-insecure-key"
+## Development
+Python 3.12+ recommended. Create and activate a virtual environment, install dependencies, copy .env.example to .env, then run:
 
-if not DEBUG and SECRET_KEY == "local-development-only-insecure-key":
-    raise RuntimeError("A secure DJANGO_SECRET_KEY is required for non-debug environments.")
+    python backend/manage.py check
+    python backend/manage.py makemigrations --check --dry-run
+    python backend/manage.py migrate
+    python backend/manage.py test apps.audit.tests apps.authn.tests apps.datasets.tests apps.evidence.tests apps.inspection.tests apps.intake.tests apps.passport.tests apps.policy.tests apps.readiness.tests -v 2
+    python backend/manage.py runserver 0.0.0.0:8000
 
-ALLOWED_HOSTS = [
-    host.strip()
-    for host in os.getenv(
-        "DJANGO_ALLOWED_HOSTS",
-        "localhost,127.0.0.1" if DEBUG else "",
-    ).split(",")
-    if host.strip()
-]
-if not DEBUG and not ALLOWED_HOSTS:
-    raise RuntimeError("DJANGO_ALLOWED_HOSTS must be configured in production.")
+For background-task development, start Redis and the Celery worker in separate terminals:
 
-CSRF_TRUSTED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
-    if origin.strip()
-]
+    docker compose up -d redis
+    celery -A config.celery:app worker --loglevel=INFO --concurrency=1
 
-# Production HTTPS/security controls. Enable HTTPS redirect by default outside
-# development; deployments behind a trusted proxy must configure its SSL header.
-SECURE_SSL_REDIRECT = os.getenv(
-    "SDIX_SECURE_SSL_REDIRECT", "false" if DEBUG else "true"
-).strip().lower() in {"1", "true", "yes"}
-SECURE_PROXY_SSL_HEADER = (
-    ("HTTP_X_FORWARDED_PROTO", "https")
-    if os.getenv("SDIX_TRUST_PROXY_SSL_HEADER", "false").strip().lower()
-    in {"1", "true", "yes"}
-    else None
-)
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
-SESSION_COOKIE_HTTPONLY = True
-CSRF_COOKIE_HTTPONLY = os.getenv(
-    "SDIX_CSRF_COOKIE_HTTPONLY", "false"
-).strip().lower() in {"1", "true", "yes"}
-SESSION_COOKIE_SAMESITE = "Lax"
-CSRF_COOKIE_SAMESITE = "Lax"
-SECURE_HSTS_SECONDS = int(os.getenv("SDIX_HSTS_SECONDS", "31536000" if not DEBUG else "0"))
-SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv(
-    "SDIX_HSTS_INCLUDE_SUBDOMAINS", "false"
-).strip().lower() in {"1", "true", "yes"}
-SECURE_HSTS_PRELOAD = os.getenv(
-    "SDIX_HSTS_PRELOAD", "false"
-).strip().lower() in {"1", "true", "yes"}
-SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
+See `docs/deployment/background-tasks.md` for configuration and reliability settings.
 
-INSTALLED_APPS = [
-    "django.contrib.admin",
-    "django.contrib.auth",
-    "django.contrib.contenttypes",
-    "django.contrib.sessions",
-    "django.contrib.messages",
-    "django.contrib.staticfiles",
-    "rest_framework",
-    "apps.organizations",
-    "apps.datasets",
-    "apps.audit",
-    "apps.intake",
-    "apps.evidence",
-    "apps.policy",
-    "apps.inspection",
-    "apps.passport",
-    "apps.authn",
-    "apps.readiness",
-    "apps.lineage",
-]
+In another terminal, start ClamAV and scan quarantine:
 
-MIDDLEWARE = [
-    "django.middleware.security.SecurityMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
-    "django.middleware.common.CommonMiddleware",
-    "django.middleware.csrf.CsrfViewMiddleware",
-    "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "django.contrib.messages.middleware.MessageMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-]
+    docker compose up -d clamav
+    python backend/manage.py scan_quarantine --once
 
-ROOT_URLCONF = "config.urls"
+Lineage coverage report: GET /api/v1/organizations/{organization_id}/lineage/coverage/ (scope `lineage.read`).
 
-TEMPLATES = [
-    {
-        "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
-        "APP_DIRS": True,
-        "OPTIONS": {
-            "context_processors": [
-                "django.template.context_processors.request",
-                "django.contrib.auth.context_processors.auth",
-                "django.contrib.messages.context_processors.messages",
-            ],
-        },
-    },
-]
+Health endpoints: `/health/` and `/health/live/` are liveness checks; `/health/ready/` verifies database and cache connectivity and returns HTTP 503 if a dependency check fails. Evidence APIs: POST /api/v1/organizations/{organization_id}/claims/, POST /api/v1/claims/{claim_id}/evidence/, and POST /api/v1/claims/{claim_id}/assessments/. Claims/evidence are append-only; verified status requires a non-self human reviewer. Registry routes are documented in docs/architecture/tenant-and-registry.md. Policy grant, decision, policy simulation, and policy-change impact routes are documented in docs/architecture/rights-policy.md. Policy change preflight: POST /api/v1/organizations/{organization_id}/policy-change-simulations/ (scope policy.change.simulate) with operation=grant or revoke. It reports before/after access impact without creating grants or lifecycle events. GET the same endpoint for recent history and GET /api/v1/policy-change-simulations/{id}/ for an immutable result. Intake endpoint: POST /api/v1/datasets/{dataset_id}/uploads/ (multipart field: file). Accepted uploads remain private and quarantined until a ClamAV scan runs. No artifact download endpoint exists. Scanner tests mock the protocol; live ClamAV integration is not yet verified. Inspection runs are synchronous and limited to 20 MiB / 25,000 records. Passport snapshots are organisation-only.
 
-WSGI_APPLICATION = "config.wsgi.application"
-ASGI_APPLICATION = "config.asgi.application"
+OpenLineage ingestion endpoint: POST /api/v1/lineage/ (API key scope: lineage.write; organisation-bound key) or POST /api/v1/organizations/{organization_id}/lineage/events/. Configure OpenLineage clients with this endpoint and SDIX Bearer API key. Facet values are not stored: SDIX stores facet names and SHA-256 summaries. Dataset mapping: POST /api/v1/organizations/{organization_id}/lineage/dataset-mappings/ (owner/admin; map namespace+name to an SDIX dataset/version). Query: GET /api/v1/datasets/{dataset_id}/lineage/. See docs/architecture/openlineage-integration.md.
 
-# Use PostgreSQL when DATABASE_URL is supplied; otherwise retain SQLite
-# for lightweight local development and bootstrap/testing.
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+Readiness API: POST /api/v1/datasets/{dataset_id}/versions/{version_id}/readiness-assessments/ with a purpose and optional bounded declared context. GET the same path for history; GET /api/v1/readiness-assessments/{assessment_id}/ for a snapshot. API-key scopes: readiness.create/read. Outcomes are eligible, eligible_with_conditions, requires_human_review, blocked, or insufficient_evidence. Assessment is not authorization.
 
-if DATABASE_URL:
-    DATABASES = {
-        "default": dj_database_url.parse(
-            DATABASE_URL,
-            conn_max_age=60,
-            conn_health_checks=True,
-            ssl_require=True,
-        )
-    }
-else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-        }
-    }
+Policy check: POST /api/v1/datasets/{dataset_id}/policy-checks/. Administrator policy simulation: POST /api/v1/datasets/{dataset_id}/policy-simulations/ with subject_user, action, purpose, and optional dataset_version. Simulation is audit-logged but does not create a PolicyDecision or grant access. Only owners/admins can simulate; API keys require policy.simulate.
 
-AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
-    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
-    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
-]
+Developer API keys are issued through POST /api/v1/organizations/{organization_id}/api-keys/ and returned once. Use Authorization: Bearer <token>. SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
 
-LANGUAGE_CODE = "en-us"
-TIME_ZONE = "UTC"
-USE_I18N = True
-USE_TZ = True
 
-STATIC_URL = "static/"
-STATIC_ROOT = BASE_DIR / "staticfiles"
+## Production deployment security
 
-DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+Review [`docs/deployment/production-security.md`](docs/deployment/production-security.md) and configure the environment using [`.env.production.example`](.env.production.example) before deploying. Production requires explicit host/origin configuration, HTTPS proxy validation, PostgreSQL, shared Redis, private persistent uploads, and a private scanner service. Run `python backend/manage.py check --deploy` as part of release validation.
 
-_private_upload_root = os.getenv("SDIX_PRIVATE_UPLOAD_ROOT", "").strip()
-SDIX_PRIVATE_UPLOAD_ROOT = Path(_private_upload_root) if _private_upload_root else REPOSITORY_ROOT / "private_uploads"
-SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
-DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
-DATA_UPLOAD_MAX_NUMBER_FILES = 1
-DATA_UPLOAD_MAX_NUMBER_FIELDS = 10
-FILE_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
 
-SECURE_CONTENT_TYPE_NOSNIFF = True
-X_FRAME_OPTIONS = "DENY"
-SECURE_REFERRER_POLICY = "same-origin"
+## API abuse controls
 
-# Put API-key auth first so invalid/expired Bearer credentials receive a
-# proper 401 challenge instead of being converted to 403 by session auth.
-AUTHENTICATION_CLASSES = [
-    "apps.authn.authentication.APIKeyAuthentication",
-    "rest_framework.authentication.SessionAuthentication",
-]
-if DEBUG:
-    AUTHENTICATION_CLASSES.insert(2, "rest_framework.authentication.BasicAuthentication")
+DRF applies default request limits to anonymous clients, authenticated users, and API keys (per-key bucket). Configure with `SDIX_THROTTLE_ANON_RATE`, `SDIX_THROTTLE_USER_RATE`, and `SDIX_THROTTLE_API_KEY_RATE` (defaults: 30/min, 120/min, and 240/min). Requests exceeding a limit return HTTP 429. Authenticated API-key traffic is limited both by its owning user and by the individual key.
 
-# Shared cache is required for reliable throttling across multiple workers/instances.
-# Redis is optional for local development; production should configure REDIS_URL.
-REDIS_URL = os.getenv("REDIS_URL", "").strip()
-if REDIS_URL:
-    CACHES = {
-        "default": {
-            "BACKEND": "django.core.cache.backends.redis.RedisCache",
-            "LOCATION": REDIS_URL,
-            "TIMEOUT": 300,
-        }
-    }
-else:
-    CACHES = {
-        "default": {
-            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-            "LOCATION": "sdix-local-throttle-cache",
-            "TIMEOUT": 300,
-        }
-    }
-
-REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": AUTHENTICATION_CLASSES,
-    "DEFAULT_RENDERER_CLASSES": [
-        "rest_framework.renderers.JSONRenderer",
-    ],
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
-    "PAGE_SIZE": 25,
-    "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle",
-        "rest_framework.throttling.UserRateThrottle",
-        "apps.authn.throttling.APIKeyRateThrottle",
-    ],
-    "DEFAULT_THROTTLE_RATES": {
-        "anon": os.getenv("SDIX_THROTTLE_ANON_RATE", "30/min"),
-        "user": os.getenv("SDIX_THROTTLE_USER_RATE", "120/min"),
-        "api_key": os.getenv("SDIX_THROTTLE_API_KEY_RATE", "240/min"),
-        "inspection": os.getenv("SDIX_THROTTLE_INSPECTION_RATE", "5/min"),
-    },
-    "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.IsAuthenticatedOrReadOnly",
-        "apps.authn.permissions.APIKeyScopePermission",
-    ],
-}
-
-SDIX_CLAMAV_HOST = os.getenv('SDIX_CLAMAV_HOST', '127.0.0.1')
-SDIX_CLAMAV_PORT = int(os.getenv('SDIX_CLAMAV_PORT', '3310'))
-SDIX_CLAMAV_TIMEOUT = float(os.getenv('SDIX_CLAMAV_TIMEOUT', '120'))
+For production or multi-worker deployments, configure a shared Redis cache using `REDIS_URL`; without it, throttling uses process-local memory and limits are not shared across workers or instances. The current synchronous inspection endpoint remains a workload-risk area and should be moved to a managed queue before production-scale use.
