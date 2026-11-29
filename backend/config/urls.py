@@ -56,6 +56,7 @@ urlpatterns = [
     path("health/ready/", health_ready, name="health-ready"),
     path("api/v1/organizations/", include("apps.organizations.urls")),
     path("api/v1/", include("apps.datasets.urls")),
+    path("api/v1/", include("apps.projects.urls")),
     path("api/v1/", include("apps.audit.urls")),
     path("api/v1/", include("apps.intake.urls")),
     path("api/v1/", include("apps.evidence.urls")),

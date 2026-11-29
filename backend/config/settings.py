@@ -77,6 +77,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "apps.organizations",
     "apps.datasets",
+    "apps.projects",
     "apps.audit",
     "apps.intake",
     "apps.evidence",
