@@ -68,6 +68,10 @@ class ExecutionAttempt(models.Model):
         }
         if old.state != self.state and self.state not in transitions.get(old.state, set()):
             raise ValidationError("Invalid execution attempt state transition.")
+        if old.lease_token_sha256 and self.lease_token_sha256 != old.lease_token_sha256:
+            raise ValidationError("Lease tokens cannot be replaced after issuance.")
+        if old.executor_identity and self.executor_identity != old.executor_identity:
+            raise ValidationError("An attempt cannot be reassigned after it has been claimed.")
         if old.state in {self.State.SUCCEEDED, self.State.FAILED, self.State.CANCELLED, self.State.LEASE_EXPIRED}:
             raise ValidationError("Terminal execution attempts cannot be modified.")
         super().save(*args, **kwargs)
