@@ -39,6 +39,6 @@ class PolicyChangeSimulationDetailView(generics.RetrieveAPIView):
  permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
  required_scopes={"GET":["policy.change.read"]}
  def get_queryset(self):
-  qs=PolicyChangeSimulation.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True).select_related("dataset","requested_by","subject_user","target_grant").distinct()
+  qs=PolicyChangeSimulation.objects.filter(organization__memberships__user=self.request.user,organization__memberships__is_active=True,organization__memberships__role__in=ADMIN).select_related("dataset","requested_by","subject_user","target_grant").distinct()
   if isinstance(self.request.auth,APIKey):qs=qs.filter(organization=self.request.auth.organization)
   return qs
