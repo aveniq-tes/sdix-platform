@@ -136,6 +136,15 @@ class ExecutorCredential(models.Model):
     def is_valid(self):
         return self.enabled and self.revoked_at is None
 
+    @property
+    def is_authenticated(self):
+        """DRF treats a validated executor credential as an authenticated machine principal."""
+        return self.is_valid
+
+    @property
+    def is_anonymous(self):
+        return not self.is_authenticated
+
     def save(self, *args, **kwargs):
         if not self._state.adding:
             old = type(self).objects.filter(pk=self.pk).first()
