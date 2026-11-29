@@ -135,24 +135,28 @@ def finish_attempt(credential, attempt_id, lease_token, outcome, output_manifest
 
 @transaction.atomic
 def request_cancel(execution_id, actor):
+    # Match the executor/recovery lock order: attempt first, then execution.
+    candidate = ExecutionAttempt.objects.filter(
+        execution_id=execution_id,
+        state__in=[ExecutionAttempt.State.QUEUED, ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING],
+    ).order_by("-attempt_number").first()
+    active = None
+    if candidate is not None:
+        active = ExecutionAttempt.objects.select_for_update().get(pk=candidate.pk)
     execution = ResearchExecution.objects.select_for_update().get(pk=execution_id)
     if execution.state in {ResearchExecution.State.SUCCEEDED, ResearchExecution.State.FAILED, ResearchExecution.State.CANCELLED}:
         raise ValidationError("Terminal executions cannot be cancelled.")
-    active = execution.attempts.filter(state__in=[
-        ExecutionAttempt.State.QUEUED, ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING,
-    ]).order_by("-attempt_number").first()
-    now = timezone.now()
     if active and active.state == ExecutionAttempt.State.QUEUED:
         active.state = ExecutionAttempt.State.CANCELLED
-        active.finished_at = now
+        active.finished_at = timezone.now()
         active.save(update_fields=["state", "finished_at"])
         execution.state = ResearchExecution.State.CANCELLED
-        execution.finished_at = now
-    elif active:
+        execution.finished_at = active.finished_at
+    elif active and active.state in {ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING}:
         execution.state = ResearchExecution.State.CANCELLING
     else:
         execution.state = ResearchExecution.State.CANCELLED
-        execution.finished_at = now
+        execution.finished_at = timezone.now()
     execution.save(update_fields=["state", "finished_at"])
     ExecutionEvent.objects.create(
         execution=execution, attempt=active, event_type="execution.cancel_requested",
