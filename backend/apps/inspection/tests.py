@@ -2,12 +2,15 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from unittest.mock import patch
 from rest_framework.test import APIClient
 from apps.organizations.models import Membership,Organization
 from apps.datasets.models import Dataset,DatasetVersion
 from apps.intake.models import Artifact
 from apps.intake.management.commands.scan_quarantine import process_artifact
 from .models import Finding,InspectionRun
+from .tasks import execute_inspection_task
+from .serializers import InspectionRunSerializer
 
 User=get_user_model()
 class InspectionAPITests(TestCase):
@@ -32,7 +35,33 @@ class InspectionAPITests(TestCase):
   process_artifact(artifact.pk,FakeScanner())
   artifact.refresh_from_db()
  def start_run(self):
-  return self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  if response.status_code==201 and response.data['state']=='queued':
+   execute_inspection_task.run(response.data['id'])
+   run=InspectionRun.objects.get(pk=response.data['id'])
+   response.data=InspectionRunSerializer(run).data
+  return response
+ def test_api_dispatches_and_returns_queued_without_running_inspector(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  with patch('apps.inspection.views.execute_inspection_task.apply_async') as dispatch:
+   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  self.assertEqual(response.status_code,201)
+  self.assertEqual(response.data['state'],'queued')
+  dispatch.assert_called_once()
+  self.assertEqual(dispatch.call_args.kwargs['queue'],'inspections')
+  self.assertEqual(dispatch.call_args.kwargs['args'],[response.data['id']])
+  self.assertEqual(InspectionRun.objects.get(pk=response.data['id']).state,'queued')
+
+ def test_dispatch_failure_is_recorded_and_returns_service_unavailable(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  with patch('apps.inspection.views.execute_inspection_task.apply_async',side_effect=RuntimeError('broker unavailable')):
+   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  self.assertEqual(response.status_code,503)
+  self.assertEqual(response.data['state'],'failed')
+  self.assertEqual(response.data['error_code'],'worker_dispatch_failed')
+  self.assertEqual(InspectionRun.objects.get(pk=response.data['id']).state,'failed')
+
  def test_csv_profile_creates_findings_without_raw_pii(self):
   raw=b'name,email,phone,score\nA,a@example.com,+233201234567,1\nB,b@example.com,+233201234568,1\nB,b@example.com,+233201234568,1\nC,,+233201234569,1\nD,d@example.com,+233201234570,1000\n'
   artifact=self.upload(raw);self.mark_clean(artifact)
