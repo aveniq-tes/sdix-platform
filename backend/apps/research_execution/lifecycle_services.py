@@ -17,29 +17,26 @@ def _validate_output_manifest(manifest):
     import json
     if not isinstance(manifest, dict):
         raise ValidationError({"output_manifest": "Must be a JSON object."})
-    if len(manifest) > 20 or len(manifest.get("artifacts", [])) > MAX_OUTPUT_ITEMS:
-        raise ValidationError({"output_manifest": "Manifest contains too many entries."})
+    artifacts = manifest.get("artifacts", [])
+    if not isinstance(artifacts, list) or len(artifacts) > MAX_OUTPUT_ITEMS:
+        raise ValidationError({"output_manifest.artifacts": "Must be a list of at most 100 artifacts."})
     try:
         encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     except (TypeError, ValueError):
         raise ValidationError({"output_manifest": "Must contain valid JSON values."})
     if len(encoded) > MAX_MANIFEST_BYTES:
         raise ValidationError({"output_manifest": "Manifest is too large."})
-    artifacts = manifest.get("artifacts", [])
-    if not isinstance(artifacts, list):
-        raise ValidationError({"output_manifest.artifacts": "Must be a list."})
+    if set(manifest) - {"artifacts", "summary"}:
+        raise ValidationError({"output_manifest": "Unsupported manifest fields."})
     for item in artifacts:
-        if not isinstance(item, dict):
-            raise ValidationError({"output_manifest.artifacts": "Each artifact must be an object."})
-        allowed = {"name", "media_type", "size_bytes", "sha256", "storage_key"}
-        if set(item) - allowed:
-            raise ValidationError({"output_manifest.artifacts": "Unknown artifact fields."})
-        if not isinstance(item.get("name"), str) or len(item["name"]) > 255:
+        if not isinstance(item, dict) or set(item) - {"name", "media_type", "size_bytes", "sha256", "storage_key"}:
+            raise ValidationError({"output_manifest.artifacts": "Artifact records contain unsupported fields."})
+        if not isinstance(item.get("name"), str) or not item["name"] or len(item["name"]) > 255:
             raise ValidationError({"output_manifest.artifacts": "Artifact name is required and limited to 255 characters."})
-        if not isinstance(item.get("size_bytes"), int) or item["size_bytes"] < 0:
+        if not isinstance(item.get("size_bytes"), int) or isinstance(item["size_bytes"], bool) or item["size_bytes"] < 0:
             raise ValidationError({"output_manifest.artifacts": "Artifact size must be a non-negative integer."})
         digest = item.get("sha256", "")
-        if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest.lower()):
+        if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest.lower()):
             raise ValidationError({"output_manifest.artifacts": "Artifact checksum must be SHA-256."})
         key = item.get("storage_key", "")
         if not isinstance(key, str) or len(key) > 512 or key.startswith("/") or ".." in key.split("/"):
@@ -50,9 +47,8 @@ def _validate_output_manifest(manifest):
 def _verify_executor(attempt, credential, lease_token):
     if attempt.executor_identity != credential.prefix:
         raise ValidationError("Attempt is assigned to another executor.")
-    if not attempt.lease_token_sha256 or not secrets.compare_digest(
-        attempt.lease_token_sha256, ExecutionAttempt.hash_lease_token(lease_token or "")
-    ):
+    digest = ExecutionAttempt.hash_lease_token(lease_token or "")
+    if not attempt.lease_token_sha256 or not secrets.compare_digest(attempt.lease_token_sha256, digest):
         raise ValidationError("Invalid lease token.")
     if not attempt.lease_expires_at or attempt.lease_expires_at <= timezone.now():
         raise ValidationError("Lease has expired.")
@@ -78,15 +74,18 @@ def start_attempt(credential, attempt_id, lease_token):
         return attempt
     if attempt.state != ExecutionAttempt.State.CLAIMED:
         raise ValidationError("Only claimed attempts may start.")
+    execution = ResearchExecution.objects.select_for_update().get(pk=attempt.execution_id)
+    if execution.state == ResearchExecution.State.CANCELLING:
+        raise ValidationError("Cancellation has been requested; executor must acknowledge cancellation.")
+    if execution.state != ResearchExecution.State.QUEUED:
+        raise ValidationError("Execution is not in a startable state.")
     now = timezone.now()
     attempt.state = ExecutionAttempt.State.RUNNING
     attempt.started_at = now
     attempt.save(update_fields=["state", "started_at"])
-    execution = ResearchExecution.objects.select_for_update().get(pk=attempt.execution_id)
-    if execution.state == ResearchExecution.State.QUEUED:
-        execution.state = ResearchExecution.State.RUNNING
-        execution.started_at = now
-        execution.save(update_fields=["state", "started_at"])
+    execution.state = ResearchExecution.State.RUNNING
+    execution.started_at = now
+    execution.save(update_fields=["state", "started_at"])
     _event(execution, attempt, "execution.started", credential)
     return attempt
 
@@ -109,20 +108,20 @@ def finish_attempt(credential, attempt_id, lease_token, outcome, output_manifest
             raise ValidationError({"error_code": "Provide a short controlled error code."})
     terminal = ExecutionAttempt.State.SUCCEEDED if outcome == "succeeded" else ExecutionAttempt.State.FAILED
     if attempt.state == terminal:
-        if outcome == "succeeded" and attempt.output_manifest == manifest:
-            return attempt
-        if outcome == "failed" and attempt.error_code == error_code:
+        if (outcome == "succeeded" and attempt.output_manifest == manifest) or (outcome == "failed" and attempt.error_code == error_code):
             return attempt
         raise ValidationError("Attempt already finalized with a different result.")
     if attempt.state not in {ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING}:
         raise ValidationError("Attempt is not eligible for finalization.")
+    execution = ResearchExecution.objects.select_for_update().get(pk=attempt.execution_id)
+    if execution.state == ResearchExecution.State.CANCELLING:
+        raise ValidationError("Cancellation is pending; acknowledge cancellation instead of finalizing.")
     now = timezone.now()
     attempt.state = terminal
     attempt.finished_at = now
     attempt.output_manifest = manifest
     attempt.error_code = error_code
     attempt.save(update_fields=["state", "finished_at", "output_manifest", "error_code"])
-    execution = ResearchExecution.objects.select_for_update().get(pk=attempt.execution_id)
     execution.state = ResearchExecution.State.SUCCEEDED if outcome == "succeeded" else ResearchExecution.State.FAILED
     execution.finished_at = now
     execution.output_manifest = manifest
@@ -135,25 +134,54 @@ def finish_attempt(credential, attempt_id, lease_token, outcome, output_manifest
 
 
 @transaction.atomic
-def cancel_execution(execution_id, actor):
+def request_cancel(execution_id, actor):
     execution = ResearchExecution.objects.select_for_update().get(pk=execution_id)
     if execution.state in {ResearchExecution.State.SUCCEEDED, ResearchExecution.State.FAILED, ResearchExecution.State.CANCELLED}:
         raise ValidationError("Terminal executions cannot be cancelled.")
-    active = execution.attempts.filter(state__in=[ExecutionAttempt.State.QUEUED, ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING]).order_by("-attempt_number").first()
+    active = execution.attempts.filter(state__in=[
+        ExecutionAttempt.State.QUEUED, ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING,
+    ]).order_by("-attempt_number").first()
     now = timezone.now()
-    if active:
+    if active and active.state == ExecutionAttempt.State.QUEUED:
         active.state = ExecutionAttempt.State.CANCELLED
         active.finished_at = now
         active.save(update_fields=["state", "finished_at"])
-        _event(execution, active, "execution.cancelled", metadata={"requested_by": str(actor.pk)})
-    execution.state = ResearchExecution.State.CANCELLED
-    execution.finished_at = now
+        execution.state = ResearchExecution.State.CANCELLED
+        execution.finished_at = now
+    elif active:
+        execution.state = ResearchExecution.State.CANCELLING
+    else:
+        execution.state = ResearchExecution.State.CANCELLED
+        execution.finished_at = now
     execution.save(update_fields=["state", "finished_at"])
     ExecutionEvent.objects.create(
         execution=execution, attempt=active, event_type="execution.cancel_requested",
         actor_type="user", actor_identity=str(actor.pk), metadata={},
     )
     return execution
+
+
+@transaction.atomic
+def acknowledge_cancel(credential, attempt_id, lease_token):
+    try:
+        attempt = ExecutionAttempt.objects.select_for_update().select_related("execution").get(pk=attempt_id)
+    except ExecutionAttempt.DoesNotExist:
+        raise NotFound("Execution attempt not found.")
+    _verify_executor(attempt, credential, lease_token)
+    execution = ResearchExecution.objects.select_for_update().get(pk=attempt.execution_id)
+    if execution.state != ResearchExecution.State.CANCELLING:
+        raise ValidationError("Execution has no pending cancellation request.")
+    if attempt.state not in {ExecutionAttempt.State.CLAIMED, ExecutionAttempt.State.RUNNING}:
+        raise ValidationError("Attempt cannot acknowledge cancellation.")
+    now = timezone.now()
+    attempt.state = ExecutionAttempt.State.CANCELLED
+    attempt.finished_at = now
+    attempt.save(update_fields=["state", "finished_at"])
+    execution.state = ResearchExecution.State.CANCELLED
+    execution.finished_at = now
+    execution.save(update_fields=["state", "finished_at"])
+    _event(execution, attempt, "execution.cancelled", credential)
+    return attempt
 
 
 @transaction.atomic
@@ -170,7 +198,12 @@ def recover_expired_attempts(now=None, max_attempts=MAX_ATTEMPTS):
         old.finished_at = now
         old.save(update_fields=["state", "finished_at"])
         _event(execution, old, "execution.lease_expired", metadata={"attempt_number": old.attempt_number})
-        if execution.state in {ResearchExecution.State.QUEUED, ResearchExecution.State.RUNNING} and old.attempt_number < max_attempts:
+        if execution.state == ResearchExecution.State.CANCELLING:
+            execution.state = ResearchExecution.State.CANCELLED
+            execution.finished_at = now
+            execution.save(update_fields=["state", "finished_at"])
+            recovered.append((old.pk, None))
+        elif execution.state in {ResearchExecution.State.QUEUED, ResearchExecution.State.RUNNING} and old.attempt_number < max_attempts:
             new = ExecutionAttempt.objects.create(
                 execution=execution, attempt_number=old.attempt_number + 1,
                 snapshot_sha256=execution.snapshot_sha256,
