@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.db import connection
+from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -17,7 +18,7 @@ from .management.commands.scan_quarantine import recover_stale_scans, process_ar
 User = get_user_model()
 
 
-class QuarantineScanOutboxTests(TestCase):
+class QuarantineScanOutboxTests(TransactionTestCase):
     def setUp(self):
         self.user = User.objects.create_user(
             username="scan-outbox-owner",
@@ -55,10 +56,17 @@ class QuarantineScanOutboxTests(TestCase):
         self.assertEqual(self.event.attempts, 0)
 
     def test_dispatch_publishes_to_dedicated_scanning_queue(self):
-        with patch("apps.intake.tasks.scan_quarantine_artifact_task.apply_async") as publish:
+        def assert_committed_before_publish(**kwargs):
+            self.assertFalse(connection.in_atomic_block)
+            self.assertTrue(Artifact.objects.filter(pk=self.artifact.pk).exists())
+
+        with patch(
+            "apps.intake.tasks.scan_quarantine_artifact_task.apply_async",
+            side_effect=assert_committed_before_publish,
+        ) as publish:
             result = dispatch_quarantine_scan_outbox_task()
         self.event.refresh_from_db()
-        self.assertEqual(result, {"published": 1, "retried": 0, "dead": 0})
+        self.assertEqual(result, {"scheduled": 1})
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PUBLISHED)
         self.assertIsNotNone(self.event.published_at)
         publish.assert_called_once_with(
@@ -74,7 +82,7 @@ class QuarantineScanOutboxTests(TestCase):
         ):
             result = dispatch_quarantine_scan_outbox_task()
         self.event.refresh_from_db()
-        self.assertEqual(result, {"published": 0, "retried": 1, "dead": 0})
+        self.assertEqual(result, {"scheduled": 1})
         self.assertEqual(self.event.attempts, 1)
         self.assertEqual(self.event.last_error, "broker_dispatch_failed")
         self.assertGreater(self.event.next_attempt_at, timezone.now())
