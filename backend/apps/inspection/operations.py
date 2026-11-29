@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime
 
 from django.core.cache import cache
 from django.db.models import Min
@@ -45,7 +45,7 @@ class InspectionOperationsView(APIView):
         heartbeat_at = None
         if heartbeat_raw:
             try:
-                heartbeat_at = timezone.datetime.fromisoformat(heartbeat_raw)
+                heartbeat_at = datetime.fromisoformat(heartbeat_raw)
                 if timezone.is_naive(heartbeat_at):
                     heartbeat_at = timezone.make_aware(heartbeat_at)
             except (TypeError, ValueError):
