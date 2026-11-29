@@ -7,7 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, connections
 from django.test import TransactionTestCase, skipUnlessDBFeature
 
 from apps.organizations.models import Membership, Organization
@@ -91,7 +91,7 @@ class PostgresExecutorConcurrencyTests(TransactionTestCase):
                 except Exception as exc:
                     return exc
             finally:
-                close_old_connections()
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=len(callables)) as pool:
             futures = [pool.submit(run, fn) for fn in callables]
