@@ -154,13 +154,15 @@ class ArtifactReviewAPITests(TestCase):
         self.assertEqual(response.data["status"], "rejected")
 
     def test_blocked_review_cannot_be_approved_via_api(self):
+        blocked_manifest = build_manifest([
+            {"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}
+        ])
         blocked = create_review(
             organization=self.org, actor=self.owner,
             quarantine_reference="private-blocked-ref",
-            manifest=build_manifest([
-                {"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}
-            ]),
-            report={"status": "blocked_scan", "approval_allowed": False},
+            manifest=blocked_manifest,
+            report={"status": "blocked_scan", "approval_allowed": False,
+                    "manifest_sha256": blocked_manifest["manifest_sha256"]},
         )
         self.client.force_authenticate(self.auditor)
         response = self.client.post(
