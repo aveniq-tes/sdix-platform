@@ -20,7 +20,7 @@ From the repository root, after installing `requirements.txt` and configuring th
 
     celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q inspections
 
-The worker consumes the dedicated `inspections` queue. The health-check and recovery tasks are routed to the same queue. Start Celery Beat in a separate process so scheduled recovery runs:
+The worker consumes the dedicated `inspections` queue. The health-check, outbox dispatcher, and recovery tasks are routed to the same queue. Start Celery Beat in a separate process so scheduled dispatch and recovery run:
 
     celery -A config.celery:app beat --loglevel=INFO
 
@@ -28,10 +28,11 @@ The worker consumes the dedicated `inspections` queue. The health-check and reco
 
 1. The API validates organization membership, dataset version, and scanner-clean artifact.
 2. SDIX persists an `InspectionRun` with state `queued`.
-3. After the record is committed, the API dispatches its UUID to Celery.
-4. The API responds with the queued run; it does not inspect the file inside the request.
-5. A worker claims the run, changes it to `running`, executes the inspector, and persists findings and summary.
-6. Clients poll the existing `GET /api/v1/inspection-runs/<run-id>/` endpoint for state and results.
+3. In the same database transaction, SDIX creates a durable outbox event containing the instruction to inspect that run.
+4. A scheduled dispatcher publishes pending outbox events to Celery. The event is marked published only after the broker accepts the message.
+5. The API responds with the queued run; it does not inspect the file inside the request.
+6. A worker claims the run, changes it to `running`, executes the inspector, and persists findings and summary.
+7. Clients poll the existing `GET /api/v1/inspection-runs/<run-id>/` endpoint for state and results.
 
 ## Worker crash recovery
 
@@ -39,7 +40,13 @@ Each inspection attempt records its start time and increments `attempt_count`. C
 
 Inspection findings and the completed state are committed in one database transaction. If the worker dies during result persistence, that transaction rolls back, allowing a later attempt without duplicating findings. Worker and Beat processes must both be running for automatic recovery.
 
-If dispatch fails, SDIX records the run as `failed` with `worker_dispatch_failed` and returns HTTP 503 with the persisted run details.
+## Transactional outbox and dispatch retries
+
+The inspection run and its `InspectionOutboxEvent` are committed together. This closes the database-to-Redis gap: even if the web process exits immediately after the database commit, the outbox event remains available for a later dispatcher cycle. Celery Beat runs `sdix.inspection.dispatch_outbox` every 15 seconds and checks up to 100 due events per pass.
+
+Temporary broker errors are retried with exponential backoff starting at 15 seconds and capped at 15 minutes. After 12 unsuccessful attempts, an event moves to the `dead` state for operator investigation; it is not silently deleted. Successful publication records `published_at`. The inspection worker remains idempotent at the database state-transition boundary, so duplicate delivery after an uncertain broker acknowledgement does not create duplicate findings.
+
+The outbox is a durable delivery mechanism, not a guarantee that Redis or workers are always available. Operators must monitor pending-event age and dead-letter counts; the operational monitoring stage will expose these metrics.
 
 ## Worker storage requirement
 
@@ -57,5 +64,6 @@ When billing and entitlements are implemented, SDIX will select queue/capacity b
 - `CELERY_RESULT_BACKEND`: backend URL. Defaults to `REDIS_URL`, or local Redis database 2.
 - `SDIX_CELERY_TASK_SOFT_TIME_LIMIT`: soft task limit in seconds (default 240).
 - `SDIX_CELERY_TASK_TIME_LIMIT`: hard task limit in seconds (default 300).
+- Outbox retry policy: 12 attempts, exponential backoff from 15 seconds to a 15-minute cap; currently defined in `apps.inspection.tasks`.
 
 Inspection results are stored in PostgreSQL, not Celery's result backend.
