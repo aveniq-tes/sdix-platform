@@ -212,3 +212,6 @@ class ResearchExecution(models.Model):
     def digest_parameters(parameters):
         payload = json.dumps(parameters, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+from .attempt_models import ExecutionAttempt, ExecutionEvent  # noqa: E402
