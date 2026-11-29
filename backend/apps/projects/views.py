@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count
 from rest_framework import generics, permissions
@@ -149,7 +150,7 @@ class ProjectDatasetListCreateView(generics.ListCreateAPIView):
                 added_by=self.request.user,
                 purpose=serializer.validated_data.get("purpose", ""),
             )
-        except IntegrityError as exc:
+        except (IntegrityError, DjangoValidationError) as exc:
             raise ValidationError(
                 {"dataset_version_id": "This dataset version is already linked to the project."}
             ) from exc
