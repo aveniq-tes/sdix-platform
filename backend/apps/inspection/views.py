@@ -56,6 +56,8 @@ def get_run(request,run_id):
 
 class InspectionRunListCreateView(generics.GenericAPIView):
     serializer_class=InspectionRunSerializer
+    throttle_classes = [AnonRateThrottle, UserRateThrottle, APIKeyRateThrottle, ScopedRateThrottle]
+    throttle_scope = "inspection"
     permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
     required_scopes={'GET':['inspection.read'],'POST':['inspection.run']}
     def get(self,request,dataset_id,version_id):
