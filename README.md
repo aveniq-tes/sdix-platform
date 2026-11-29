@@ -38,6 +38,13 @@ Python 3.12+ recommended. Create and activate a virtual environment, install dep
     python backend/manage.py test apps.audit.tests apps.authn.tests apps.datasets.tests apps.evidence.tests apps.inspection.tests apps.intake.tests apps.passport.tests apps.policy.tests apps.readiness.tests -v 2
     python backend/manage.py runserver 0.0.0.0:8000
 
+For background-task development, start Redis and the Celery worker in separate terminals:
+
+    docker compose up -d redis
+    celery -A config.celery:app worker --loglevel=INFO --concurrency=1
+
+See `docs/deployment/background-tasks.md` for configuration and reliability settings.
+
 In another terminal, start ClamAV and scan quarantine:
 
     docker compose up -d clamav
