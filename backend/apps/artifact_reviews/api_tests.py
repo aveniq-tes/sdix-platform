@@ -5,24 +5,28 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from apps.artifact_reviews.services import create_review
 from apps.authn.services import create_api_key
 from apps.organizations.models import Membership, Organization
-from .services import create_review
+from .test_support import ArtifactFixtureMixin
 
 User = get_user_model()
 
 
 def build_manifest(files):
-    manifest = {"manifest_version": 1, "status": "review_required", "files": files,
-                "file_count": len(files), "total_size_bytes": sum(item["size_bytes"] for item in files),
-                "source": "sandbox_output"}
+    manifest = {
+        "manifest_version": 1, "status": "review_required", "files": files,
+        "file_count": len(files), "total_size_bytes": sum(item["size_bytes"] for item in files),
+        "source": "sandbox_output",
+    }
     payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
     manifest["manifest_sha256"] = hashlib.sha256(payload).hexdigest()
     return manifest
 
 
-class ArtifactReviewAPITests(TestCase):
+class ArtifactReviewAPITests(ArtifactFixtureMixin, TestCase):
     def setUp(self):
+        super().setUp()
         self.org = Organization.objects.create(name="Review API", slug="review-api")
         self.other_org = Organization.objects.create(name="Other lab", slug="other-lab")
         self.owner = User.objects.create_user(username="api-owner", password="Strong-password-123")
@@ -33,14 +37,16 @@ class ArtifactReviewAPITests(TestCase):
         Membership.objects.create(organization=self.org, user=self.auditor, role="auditor")
         Membership.objects.create(organization=self.org, user=self.member, role="member")
         Membership.objects.create(organization=self.other_org, user=self.other, role="owner")
-        self.manifest = build_manifest([
-            {"path": "data.csv", "extension": ".csv", "size_bytes": 12, "sha256": "f" * 64}
-        ])
+        self.artifact, file_record = self.make_clean_artifact(
+            organization=self.org, user=self.owner, path="data.csv"
+        )
+        self.manifest = build_manifest([file_record])
         self.report = {"status": "eligible_for_human_review", "approval_allowed": True,
                        "manifest_sha256": self.manifest["manifest_sha256"]}
         self.review = create_review(
             organization=self.org, actor=self.owner, quarantine_reference="private-opaque-ref",
             manifest=self.manifest, report=self.report,
+            artifact_bindings={"data.csv": self.artifact},
         )
         self.client = APIClient()
 
@@ -67,12 +73,15 @@ class ArtifactReviewAPITests(TestCase):
         self.assertEqual(self.client.get(self._list_url()).status_code, 404)
 
     def test_api_key_cannot_cross_organizations(self):
-        key, token = create_api_key(organization=self.org, user=self.owner, name="read reviews", scopes=["artifact_reviews.read"])
-        response = APIClient().get(self._list_url(self.other_org), HTTP_AUTHORIZATION=f"Bearer {token}")
+        _, token = create_api_key(organization=self.org, user=self.owner, name="read reviews",
+                                  scopes=["artifact_reviews.read"])
+        response = APIClient().get(self._list_url(self.other_org),
+                                   HTTP_AUTHORIZATION=f"Bearer {token}")
         self.assertEqual(response.status_code, 404)
 
     def test_api_key_requires_scope(self):
-        key, token = create_api_key(organization=self.org, user=self.owner, name="wrong scope", scopes=["projects.read"])
+        _, token = create_api_key(organization=self.org, user=self.owner, name="wrong scope",
+                                  scopes=["projects.read"])
         response = APIClient().get(self._list_url(), HTTP_AUTHORIZATION=f"Bearer {token}")
         self.assertEqual(response.status_code, 403)
 
@@ -95,6 +104,8 @@ class ArtifactReviewAPITests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "approved")
+        self.artifact.refresh_from_db()
+        self.assertEqual(self.artifact.state, "approved")
 
     def test_decision_requires_reason_and_exact_digest(self):
         self.client.force_authenticate(self.auditor)
@@ -125,41 +136,32 @@ class ArtifactReviewAPITests(TestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_api_key_can_read_detail_with_read_scope(self):
-        _, token = create_api_key(
-            organization=self.org, user=self.owner, name="review detail",
-            scopes=["artifact_reviews.read"],
-        )
-        response = APIClient().get(
-            self._detail_url(), HTTP_AUTHORIZATION=f"Bearer {token}"
-        )
+        _, token = create_api_key(organization=self.org, user=self.owner, name="review detail",
+                                  scopes=["artifact_reviews.read"])
+        response = APIClient().get(self._detail_url(), HTTP_AUTHORIZATION=f"Bearer {token}")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["id"], str(self.review.pk))
 
     def test_api_key_write_scope_can_decide(self):
-        _, token = create_api_key(
-            organization=self.org, user=self.owner, name="review decision",
-            scopes=["artifact_reviews.write"],
-        )
+        _, token = create_api_key(organization=self.org, user=self.owner, name="review decision",
+                                  scopes=["artifact_reviews.write"])
         response = APIClient().post(
             self._decision_url(),
-            {
-                "decision": "reject",
-                "reason": "Rejected after review.",
-                "manifest_sha256": self.review.manifest_sha256,
-            },
-            format="json",
-            HTTP_AUTHORIZATION=f"Bearer {token}",
+            {"decision": "reject", "reason": "Rejected after review.",
+             "manifest_sha256": self.review.manifest_sha256},
+            format="json", HTTP_AUTHORIZATION=f"Bearer {token}",
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "rejected")
+        self.artifact.refresh_from_db()
+        self.assertEqual(self.artifact.state, "rejected")
 
     def test_blocked_review_cannot_be_approved_via_api(self):
-        blocked_manifest = build_manifest([
-            {"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}
-        ])
+        blocked_manifest = build_manifest([{
+            "path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64
+        }])
         blocked = create_review(
-            organization=self.org, actor=self.owner,
-            quarantine_reference="private-blocked-ref",
+            organization=self.org, actor=self.owner, quarantine_reference="private-blocked-ref",
             manifest=blocked_manifest,
             report={"status": "blocked_scan", "approval_allowed": False,
                     "manifest_sha256": blocked_manifest["manifest_sha256"]},
@@ -167,11 +169,8 @@ class ArtifactReviewAPITests(TestCase):
         self.client.force_authenticate(self.auditor)
         response = self.client.post(
             self._decision_url(review=blocked),
-            {
-                "decision": "approve",
-                "reason": "Attempted override.",
-                "manifest_sha256": blocked.manifest_sha256,
-            },
+            {"decision": "approve", "reason": "Attempted override.",
+             "manifest_sha256": blocked.manifest_sha256},
             format="json",
         )
         self.assertEqual(response.status_code, 400)
