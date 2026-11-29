@@ -36,7 +36,7 @@ def process_artifact(artifact_id,scanner=None):
             artifact.scanner_name='ClamAV'
             artifact.scanner_version=scanner_version[:80]
             artifact.scan_details={'response':result['response'][:500],'bytes_scanned':result['bytes_scanned'],'result':result['result']}
-            artifact.save(update_fields=['state','scanner_name','scanner_version','scan_details','updated_at'])
+            artifact.save(update_fields=['state','scan_token','scanner_name','scanner_version','scan_details','updated_at'])
             record_event(organization=version.dataset.organization,actor=None,event_type='artifact.scan.completed',target_type='artifact',target_id=artifact.pk,metadata={'status':new_state})
         return new_state
     except (ScannerUnavailable,OSError,ValueError) as exc:
@@ -48,7 +48,7 @@ def process_artifact(artifact_id,scanner=None):
             artifact.scan_token=None
             artifact.scanner_name='ClamAV'
             artifact.scan_details={'error_type':exc.__class__.__name__}
-            artifact.save(update_fields=['state','scanner_name','scan_details','updated_at'])
+            artifact.save(update_fields=['state','scan_token','scanner_name','scan_details','updated_at'])
             record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
         return Artifact.State.FAILED
 
