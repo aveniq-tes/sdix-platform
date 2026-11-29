@@ -22,8 +22,9 @@ class IsolationProbeTests(unittest.TestCase):
             with self.subTest(image=image), self.assertRaises(ValueError):
                 build_command(image)
 
-    def test_workload_checks_three_boundaries(self):
-        self.assertIn("/proc/self/mountinfo", WORKLOAD)\n        self.assertIn("noexec", WORKLOAD)
+    def test_workload_checks_mount_and_network_boundaries(self):
+        self.assertIn("/proc/self/mountinfo", WORKLOAD)
+        self.assertIn("noexec", WORKLOAD)
         self.assertIn("/tmp/sdix-probe-scratch", WORKLOAD)
         self.assertIn("1.1.1.1", WORKLOAD)
 
