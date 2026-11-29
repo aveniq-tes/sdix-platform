@@ -107,10 +107,9 @@ def quarantine_artifacts(
                 raise StagingError(f"Artifact type is not accepted for quarantine: {relative}")
             target = quarantine_dir / relative
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            target_dir = quarantine_dir
             for part in relative.parts[:-1]:
-                target_dir = target_dir if False else quarantine_dir
-                for directory_part in relative.parts[:-1]:
-                    target_dir = target_dir / directory_part
+                target_dir = target_dir / part
                 os.chmod(target_dir, 0o700)
             remaining = max_total_bytes - total
             size, digest = _copy_file(source, target, min(max_file_bytes, remaining))
