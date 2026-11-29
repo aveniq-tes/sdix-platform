@@ -23,7 +23,7 @@ class PersistedReviewTests(TestCase):
   self.assertEqual(review.status,"approved"); self.assertEqual(event.to_status,"approved"); self.assertEqual(review.events.count(),2); self.assertTrue(AuditEvent.objects.filter(event_type="artifact_review.approve").exists())
   with self.assertRaises(ValidationError): decide_review(review_id=review.pk,actor=self.auditor,decision="reject",reason="flip",manifest_sha256="a"*64)
  def test_blocked_report_cannot_approve(self):
-  blocked=create_review(organization=self.org,actor=self.owner,quarantine_reference="blocked",manifest={"manifest_sha256":"d"*64},report={"status":"blocked_scan","approval_allowed":False,"manifest_sha256":"d"*64})
+  blocked=create_review(organization=self.org,actor=self.owner,quarantine_reference="blocked",manifest={"manifest_sha256":"d"*64,"files":[{"path":"blocked.csv","extension":".csv","size_bytes":1,"sha256":"e"*64}],"file_count":1,"total_size_bytes":1},report={"status":"blocked_scan","approval_allowed":False,"manifest_sha256":"d"*64})
   with self.assertRaises(ValidationError): decide_review(review_id=blocked.pk,actor=self.auditor,decision="approve",reason="override",manifest_sha256="d"*64)
  def test_records_and_events_are_immutable(self):
   with self.assertRaises(ValidationError): self.review.save()
