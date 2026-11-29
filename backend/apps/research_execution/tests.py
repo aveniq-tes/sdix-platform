@@ -47,6 +47,7 @@ class ResearchExecutionPlanningTests(TestCase):
             "environment_variable_names": ["DATA_INPUT_PATH"],
         }, format="json")
         self.assertEqual(environment.status_code, 201)
+        self.assertEqual(len(environment.data["profile_sha256"]), 64)
         execution = self.client.post(self.execution_url, {
             "snapshot_id": str(self.snapshot.pk),
             "environment_id": environment.data["id"],
