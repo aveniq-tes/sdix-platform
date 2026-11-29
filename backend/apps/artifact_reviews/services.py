@@ -1,4 +1,6 @@
 from pathlib import PurePosixPath
+import hashlib
+import json
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -21,6 +23,19 @@ def _require_reviewer(review, actor):
 def _validated_manifest_files(manifest):
     if not isinstance(manifest, dict):
         raise ValidationError("Manifest must be an object.")
+    supplied_digest = manifest.get("manifest_sha256")
+    if not isinstance(supplied_digest, str) or len(supplied_digest) != 64:
+        raise ValidationError("Manifest SHA-256 digest is required.")
+    unsigned_manifest = {key: value for key, value in manifest.items() if key != "manifest_sha256"}
+    try:
+        canonical = json.dumps(
+            unsigned_manifest, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("Manifest must contain valid JSON values.") from exc
+    calculated_digest = hashlib.sha256(canonical).hexdigest()
+    if not hashlib.compare_digest(supplied_digest.lower(), calculated_digest):
+        raise ValidationError("Manifest digest does not match its contents.")
     files = manifest.get("files")
     if not isinstance(files, list) or not files or len(files) > 250:
         raise ValidationError("Manifest must contain between 1 and 250 files.")
@@ -44,8 +59,8 @@ def _validated_manifest_files(manifest):
         seen.add(path)
         if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest.lower()):
             raise ValidationError("Manifest contains an invalid file digest.")
-        if not isinstance(extension, str) or len(extension) > 16:
-            raise ValidationError("Manifest contains an invalid extension.")
+        if not isinstance(extension, str) or len(extension) > 16 or extension != PurePosixPath(path).suffix.lower():
+            raise ValidationError("Manifest extension must match the file path suffix.")
         if not isinstance(size, int) or isinstance(size, bool) or size < 1 or size > 64 * 1024 * 1024:
             raise ValidationError("Manifest contains an invalid file size.")
         total += size
@@ -73,14 +88,14 @@ def create_review(*, organization, actor, quarantine_reference, manifest, report
         raise ValidationError("Verified SHA-256 digest required.")
     if not isinstance(quarantine_reference, str) or not quarantine_reference.strip() or len(quarantine_reference) > 500:
         raise ValidationError("Opaque quarantine reference required.")
-    if not isinstance(report, dict) or report.get("manifest_sha256") != digest:
+    if not isinstance(report, dict) or report.get("manifest_sha256") != digest.lower():
         raise ValidationError("Inspection report must be bound to the same manifest digest.")
     files = _validated_manifest_files(manifest)
     pending = report.get("approval_allowed") is True and report.get("status") == "eligible_for_human_review"
     review_status = ArtifactReview.Status.REVIEW_PENDING if pending else ArtifactReview.Status.BLOCKED
     review = ArtifactReview.objects.create(
         organization=organization, created_by=actor,
-        quarantine_reference=quarantine_reference, manifest_sha256=digest,
+        quarantine_reference=quarantine_reference, manifest_sha256=digest.lower(),
         manifest_snapshot=manifest, inspection_report=report, status=review_status,
     )
     ArtifactReviewFile.objects.bulk_create([
@@ -91,7 +106,7 @@ def create_review(*, organization, actor, quarantine_reference, manifest, report
     ])
     ArtifactReviewEvent.objects.create(
         review=review, actor=actor, event_type="intake", to_status=review_status,
-        reason="Persisted from trusted inspection report.", manifest_sha256=digest,
+        reason="Persisted from trusted inspection report.", manifest_sha256=digest.lower(),
         metadata={"gate_status": report.get("status", "unknown"), "file_count": len(files)},
     )
     AuditEvent.objects.create(
