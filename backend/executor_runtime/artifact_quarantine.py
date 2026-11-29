@@ -76,9 +76,12 @@ def quarantine_artifacts(
     allow = {ext.lower() if ext.startswith(".") else "." + ext.lower()
              for ext in (allowed_extensions or DEFAULT_ALLOWED_EXTENSIONS)}
 
-    # Enumerate recursively without following symlinks. Relative paths are preserved.
+    # Enumerate recursively without following symlinks; inspection failures fail closed.
+    def walk_error(exc: OSError) -> None:
+        raise StagingError(f"Cannot inspect artifact output tree: {exc}") from exc
+
     found: list[Path] = []
-    for directory, dirnames, filenames in os.walk(root, followlinks=False):
+    for directory, dirnames, filenames in os.walk(root, followlinks=False, onerror=walk_error):
         base = Path(directory)
         for name in list(dirnames):
             path = base / name
