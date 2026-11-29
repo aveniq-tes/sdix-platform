@@ -41,7 +41,7 @@ class QuarantineScanOutboxTests(TestCase):
         client.force_authenticate(self.user)
         response = client.post(
             f"/api/v1/datasets/{self.dataset.pk}/uploads/",
-            {"file": SimpleUploadedFile("sample.csv", b"name,value\\nalpha,1\\n")},
+            {"file": SimpleUploadedFile("sample.csv", b"name,value\nalpha,1\n")},
             format="multipart",
         )
         self.assertEqual(response.status_code, 201)
