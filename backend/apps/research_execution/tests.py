@@ -31,7 +31,8 @@ class ResearchExecutionPlanningTests(TestCase):
 
     def test_create_environment_and_plan_execution_against_snapshot(self):
         environment = self.client.post(self.environment_url, {
-            "name": "Python analysis 3.12",
+            "name": "Python analysis",
+            "version": 1,
             "description": "Pinned Python environment",
             "runtime": "python",
             "runtime_version": "3.12.8",
