@@ -175,7 +175,8 @@ REST_FRAMEWORK = {
         "user": os.getenv("SDIX_THROTTLE_USER_RATE", "120/min"),
         "api_key": os.getenv("SDIX_THROTTLE_API_KEY_RATE", "240/min"),
         "inspection": os.getenv("SDIX_THROTTLE_INSPECTION_RATE", "5/min"),
-    },\n    "DEFAULT_PERMISSION_CLASSES": [
+    },
+    "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
         "apps.authn.permissions.APIKeyScopePermission",
     ],
