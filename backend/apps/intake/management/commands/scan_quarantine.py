@@ -1,4 +1,5 @@
 import time
+import uuid
 from datetime import timedelta
 from django.utils import timezone
 from django.conf import settings
@@ -14,8 +15,10 @@ def process_artifact(artifact_id,scanner=None):
         artifact=Artifact.objects.select_for_update().filter(pk=artifact_id,state__in=[Artifact.State.QUARANTINED,Artifact.State.FAILED]).first()
         if artifact is None:
             return None
+        scan_token=uuid.uuid4()
         artifact.state=Artifact.State.SCANNING
-        artifact.save(update_fields=['state','updated_at'])
+        artifact.scan_token=scan_token
+        artifact.save(update_fields=['state','scan_token','updated_at'])
     try:
         with artifact.file.open('rb') as source:
             result=scanner.scan_stream(source,settings.SDIX_MAX_UPLOAD_BYTES)
@@ -26,7 +29,10 @@ def process_artifact(artifact_id,scanner=None):
             raise ScannerUnavailable('ClamAV version could not be verified.')
         with transaction.atomic():
             artifact=Artifact.objects.select_for_update().get(pk=artifact.pk)
+            if artifact.state != Artifact.State.SCANNING or artifact.scan_token != scan_token:
+                return None
             artifact.state=new_state
+            artifact.scan_token=None
             artifact.scanner_name='ClamAV'
             artifact.scanner_version=scanner_version[:80]
             artifact.scan_details={'response':result['response'][:500],'bytes_scanned':result['bytes_scanned'],'result':result['result']}
@@ -36,7 +42,10 @@ def process_artifact(artifact_id,scanner=None):
     except (ScannerUnavailable,OSError,ValueError) as exc:
         with transaction.atomic():
             artifact=Artifact.objects.select_for_update().get(pk=artifact.pk)
+            if artifact.state != Artifact.State.SCANNING or artifact.scan_token != scan_token:
+                return None
             artifact.state=Artifact.State.FAILED
+            artifact.scan_token=None
             artifact.scanner_name='ClamAV'
             artifact.scan_details={'error_type':exc.__class__.__name__}
             artifact.save(update_fields=['state','scanner_name','scan_details','updated_at'])
@@ -52,8 +61,9 @@ def recover_stale_scans(stale_minutes=15):
             artifact=Artifact.objects.select_for_update().filter(pk=artifact_id,state=Artifact.State.SCANNING,updated_at__lt=cutoff).first()
             if artifact is None: continue
             artifact.state=Artifact.State.FAILED
+            artifact.scan_token=None
             artifact.scan_details={'error_type':'stale_worker_recovery'}
-            artifact.save(update_fields=['state','scan_details','updated_at'])
+            artifact.save(update_fields=['state','scan_token','scan_details','updated_at'])
             record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
             ArtifactScanOutboxEvent.objects.filter(artifact=artifact).update(
                 status=ArtifactScanOutboxEvent.Status.PENDING,
