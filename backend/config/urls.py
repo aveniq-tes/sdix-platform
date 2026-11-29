@@ -50,7 +50,7 @@ def health_ready(request):
 health_check = health_live
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    path("secure-console/", admin.site.urls),
     path("health/", health_live, name="health"),
     path("health/live/", health_live, name="health-live"),
     path("health/ready/", health_ready, name="health-ready"),
