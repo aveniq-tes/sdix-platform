@@ -2,9 +2,9 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol]
+    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery]
   pull_request:
-    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases]
+    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery]
 
 jobs:
   checks:
