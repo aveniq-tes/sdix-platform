@@ -3,6 +3,7 @@ from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from .storage import quarantine_storage
 
@@ -114,3 +115,39 @@ class Artifact(models.Model):
 
     def __str__(self):
         return f"{self.detected_format} artifact {self.id} ({self.state})"
+
+
+
+class ArtifactScanOutboxEvent(models.Model):
+    """Durable request to scan one quarantined artifact."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PUBLISHED = "published", "Published"
+        DEAD = "dead", "Dead letter"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    artifact = models.OneToOneField(
+        Artifact,
+        on_delete=models.PROTECT,
+        related_name="scan_outbox_event",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    published_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "next_attempt_at", "created_at"],
+                name="intake_scan_outbox_due_idx",
+            )
+        ]
