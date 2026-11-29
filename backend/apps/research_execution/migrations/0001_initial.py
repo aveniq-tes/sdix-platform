@@ -33,6 +33,7 @@ class Migration(migrations.Migration):
                 ("dependencies", models.JSONField(default=dict, blank=True)),
                 ("hardware_profile", models.JSONField(default=dict, blank=True)),
                 ("environment_variable_names", models.JSONField(default=list, blank=True)),
+                ("profile_sha256", models.CharField(max_length=64, editable=False)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("created_by", models.ForeignKey(to=settings.AUTH_USER_MODEL, on_delete=django.db.models.deletion.PROTECT, related_name="sdix_execution_environments_created")),
                 ("organization", models.ForeignKey(to="organizations.organization", on_delete=django.db.models.deletion.PROTECT, related_name="execution_environments")),
@@ -52,6 +53,7 @@ class Migration(migrations.Migration):
             fields=[
                 ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
                 ("snapshot_sha256", models.CharField(max_length=64)),
+                ("environment_sha256", models.CharField(max_length=64)),
                 ("entrypoint", models.CharField(max_length=500)),
                 ("parameters", models.JSONField(default=dict, blank=True)),
                 ("state", models.CharField(max_length=16, default="planned", choices=[("planned", "Planned"), ("queued", "Queued"), ("running", "Running"), ("succeeded", "Succeeded"), ("failed", "Failed"), ("cancelled", "Cancelled")])),
