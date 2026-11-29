@@ -62,8 +62,14 @@ class QuarantineScanOutboxTests(TransactionTestCase):
 
     def test_dispatch_publishes_to_dedicated_scanning_queue(self):
         def assert_committed_before_publish(**kwargs):
-            self.assertFalse(connection.in_atomic_block)
+            # The original upload transaction has committed before the callback.
+            # The dispatcher then holds the outbox row lock during broker publish.
+            self.assertTrue(connection.in_atomic_block)
             self.assertTrue(Artifact.objects.filter(pk=self.artifact.pk).exists())
+            self.assertEqual(
+                ArtifactScanOutboxEvent.objects.get(pk=self.event.pk).status,
+                ArtifactScanOutboxEvent.Status.DISPATCHING,
+            )
 
         with patch(
             "apps.intake.tasks.scan_quarantine_artifact_task.apply_async",
