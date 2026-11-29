@@ -31,6 +31,7 @@ class ExecutionEnvironment(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="execution_environments")
     name = models.CharField(max_length=120)
+    version = models.PositiveIntegerField(default=1)
     description = models.TextField(blank=True, max_length=2000)
     runtime = models.CharField(max_length=16, choices=Runtime.choices)
     runtime_version = models.CharField(max_length=80)
@@ -49,7 +50,8 @@ class ExecutionEnvironment(models.Model):
     class Meta:
         ordering = ["name", "created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["organization", "name"], name="exec_env_org_name_unique"),
+            models.UniqueConstraint(fields=["organization", "name", "version"], name="exec_env_org_name_version_uniq"),
+            models.CheckConstraint(condition=models.Q(version__gte=1), name="exec_env_version_positive"),
         ]
 
     def clean(self):
@@ -91,7 +93,7 @@ class ExecutionEnvironment(models.Model):
         raise ValidationError("Execution environments are retained for reproducibility.")
 
     def __str__(self):
-        return f"{self.name} ({self.runtime} {self.runtime_version})"
+        return f"{self.name} v{self.version} ({self.runtime} {self.runtime_version})"
 
 
 class ResearchExecution(models.Model):
