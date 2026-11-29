@@ -121,3 +121,5 @@ class ResearchActivity(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Research activities are retained for research traceability.")
+
+from .snapshot_models import ReproducibilitySnapshot
