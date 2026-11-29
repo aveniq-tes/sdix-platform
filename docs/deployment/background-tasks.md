@@ -1,6 +1,6 @@
 # Background task infrastructure
 
-SDIX uses Celery workers for long-running tasks, with Redis as the broker. Dataset inspection runs asynchronously instead of holding an HTTP request open.
+SDIX uses Celery workers for long-running tasks, with Redis as the broker. Dataset inspection and quarantine malware scanning run asynchronously instead of holding an HTTP request open.
 
 ## Local Redis
 
@@ -14,17 +14,35 @@ Check connectivity:
 
 Expected response: `PONG`.
 
-## Start an inspection worker
+## Start workers
+
+Run a dedicated inspection worker:
+
 
 From the repository root, after installing `requirements.txt` and configuring the development environment:
 
     celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q inspections
 
-The worker consumes the dedicated `inspections` queue. The health-check, outbox dispatcher, and recovery tasks are routed to the same queue. Start Celery Beat separately:
+The inspection worker consumes the dedicated `inspections` queue. The health-check, inspection outbox dispatcher, and inspection recovery tasks are routed there. Start a separate scanner worker so ClamAV network latency does not consume inspection capacity:
+
+    celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q scanning
+
+The scanner worker requires network access to the private ClamAV daemon configured by `SDIX_CLAMAV_HOST` and `SDIX_CLAMAV_PORT`. Start Celery Beat separately:
 
     celery -A config.celery:app beat --loglevel=INFO
 
-Both processes are required. Beat schedules outbox dispatch every 15 seconds and stale-job recovery every 60 seconds.
+Both workers and Beat are required for automatic processing. Beat schedules both outboxes every 15 seconds and both stale-job recovery tasks every 60 seconds.
+
+## Quarantine malware-scan lifecycle
+
+1. The upload API writes the artifact and a pending `ArtifactScanOutboxEvent` in the same database transaction.
+2. Beat dispatches due scan events to the dedicated `scanning` queue. Broker failures use bounded exponential backoff; after 12 failures the event is retained as dead letter.
+3. The scanner task claims only artifacts in `quarantined` or `failed` state under a database row lock. Duplicate task delivery is harmless because only one worker can move the artifact to `scanning`.
+4. The worker streams bytes to the private ClamAV daemon. Only an explicit clean response with a verifiable scanner version moves the artifact to `clean`; infected content is rejected and scanner/network errors fail closed.
+5. A stale-scan recovery task marks abandoned scans failed and requeues their durable outbox event. It does not mark them clean or approve them.
+6. Scanner clearance is not human approval. The artifact remains unavailable for approved-artifact download until the separate review workflow approves it.
+
+The outbox closes the database-to-broker gap: if the web process exits after upload commit, the pending scan event remains available to Beat. Delivery is at least once; artifact state transitions make duplicate task delivery idempotent.
 
 ## Inspection lifecycle and recovery
 
@@ -76,6 +94,7 @@ When billing and entitlements are implemented, SDIX will select queue/capacity b
 - `CELERY_RESULT_BACKEND`: result backend URL; defaults to `REDIS_URL` or local Redis database 2.
 - `SDIX_CELERY_TASK_SOFT_TIME_LIMIT`: soft task limit in seconds (default 240).
 - `SDIX_CELERY_TASK_TIME_LIMIT`: hard task limit in seconds (default 300).
+- `SDIX_CLAMAV_HOST`, `SDIX_CLAMAV_PORT`, and `SDIX_CLAMAV_TIMEOUT`: private ClamAV daemon connection settings.
 - Outbox retry policy: 12 attempts, exponential backoff from 15 seconds to a 15-minute cap.
 
 Inspection results are stored in PostgreSQL, not Celery's result backend.
