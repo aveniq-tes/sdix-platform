@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import close_old_connections, connection
+from django.db import connection, connections
 from django.test import TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -78,7 +78,10 @@ class PostgresArtifactScanConcurrencyTests(TransactionTestCase):
                 barrier.wait(timeout=10)
                 return function()
             finally:
-                close_old_connections()
+                # Thread-local connections survive close_old_connections() in
+                # this test runner; close them explicitly so PostgreSQL can drop
+                # the temporary test database after the race tests finish.
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=len(functions)) as pool:
             futures = [pool.submit(run, function) for function in functions]
