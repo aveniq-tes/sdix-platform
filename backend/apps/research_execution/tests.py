@@ -1,8 +1,11 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+import uuid
+
 from rest_framework.test import APIClient
 
+from apps.authn.services import create_api_key
 from apps.organizations.models import Membership, Organization
 from apps.projects.models import ResearchProject
 from apps.research_activity.models import ReproducibilitySnapshot
@@ -124,3 +127,38 @@ class ResearchExecutionPlanningTests(TestCase):
         )
         with self.assertRaises(ValidationError):
             duplicate.save()
+
+    def test_auditor_can_read_but_cannot_create_environment_or_execution(self):
+        auditor = User.objects.create_user(username="execution-auditor", password="Strong-test-password-123")
+        Membership.objects.create(organization=self.org, user=auditor, role=Membership.Role.AUDITOR)
+        self.client.force_authenticate(auditor)
+        self.assertEqual(self.client.get(self.environment_url).status_code, 200)
+        self.assertEqual(self.client.get(self.execution_url).status_code, 200)
+        environment = self.client.post(self.environment_url, {
+            "name": "Auditor attempt", "runtime": "python", "runtime_version": "3.12",
+        }, format="json")
+        self.assertEqual(environment.status_code, 403)
+        plan = self.client.post(self.execution_url, {
+            "snapshot_id": str(self.snapshot.pk), "environment_id": str(uuid.uuid4()),
+            "entrypoint": "run.py", "parameters": {},
+        }, format="json")
+        self.assertEqual(plan.status_code, 403)
+
+    def test_read_only_api_key_cannot_create_execution_resources(self):
+        _, token = create_api_key(
+            organization=self.org, user=self.user,
+            name="execution read-only key", scopes=["projects.read"],
+        )
+        self.client.force_authenticate(None)
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        self.assertEqual(self.client.get(self.environment_url, **headers).status_code, 200)
+        self.assertEqual(self.client.get(self.execution_url, **headers).status_code, 200)
+        environment = self.client.post(self.environment_url, {
+            "name": "API key write attempt", "runtime": "python", "runtime_version": "3.12",
+        }, format="json", **headers)
+        self.assertEqual(environment.status_code, 403)
+        execution = self.client.post(self.execution_url, {
+            "snapshot_id": str(self.snapshot.pk), "environment_id": str(uuid.uuid4()),
+            "entrypoint": "run.py", "parameters": {},
+        }, format="json", **headers)
+        self.assertEqual(execution.status_code, 403)
