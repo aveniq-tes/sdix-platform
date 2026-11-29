@@ -298,7 +298,7 @@ class ExecutorClaimLeaseProtocolTests(ExecutionQueueControlPlaneTests):
         self.assertEqual(ok.status_code, 200)
         attempt.refresh_from_db()
         self.assertGreater(attempt.lease_expires_at, old_expiry)
-        self.assertEqual(attempt.heartbeat_at, attempt.heartbeat_at)
+        self.assertIsNotNone(attempt.heartbeat_at)
         self.assertNotIn("lease_token", ok.data)
 
     def test_executor_cannot_heartbeat_an_attempt_claimed_by_another_executor(self):
