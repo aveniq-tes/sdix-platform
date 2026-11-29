@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from apps.authn.services import create_api_key
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.evidence.models import Claim, ClaimAssessment, ClaimEvidenceLink, EvidenceItem
 from apps.organizations.models import Membership, Organization
@@ -97,3 +98,21 @@ class ReproducibilitySnapshotTests(TestCase):
         )
         detail_url = f"/api/v1/projects/{other_project.pk}/snapshots/{snapshot_id}/"
         self.assertEqual(self.client.get(detail_url).status_code, 404)
+
+    def test_auditor_can_read_but_cannot_create_snapshot(self):
+        auditor = User.objects.create_user(username="snapshot-auditor", password="Strong-test-password-123")
+        Membership.objects.create(organization=self.org, user=auditor, role=Membership.Role.AUDITOR)
+        self.client.force_authenticate(auditor)
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertEqual(self.client.post(self.url, {}, format="json").status_code, 403)
+
+    def test_api_key_must_have_project_scope(self):
+        _, token = create_api_key(
+            organization=self.org, user=self.user,
+            name="snapshot read-only key", scopes=["projects.read"],
+        )
+        self.client.force_authenticate(None)
+        read = self.client.get(self.url, HTTP_AUTHORIZATION=f"Bearer {token}")
+        write = self.client.post(self.url, {}, format="json", HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(read.status_code, 200)
+        self.assertEqual(write.status_code, 403)
