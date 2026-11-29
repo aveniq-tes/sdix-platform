@@ -1,6 +1,6 @@
-# Executor Claim and Lease Protocol
+# Executor Claim, Lease, and Lifecycle Protocol
 
-This milestone adds authenticated executor polling and lease heartbeats. It does **not** dispatch code, provide dataset access, or execute researcher code.
+This milestone adds authenticated executor polling, lease heartbeats, lifecycle transitions, cancellation acknowledgement, and lease-expiry recovery. It does **not** dispatch or execute researcher code, provide dataset access, or transfer artifact bytes.
 
 ## Authentication and credential provisioning
 
@@ -10,37 +10,42 @@ Create a machine credential from the backend:
 python backend/manage.py create_executor_credential --name "executor-node-01"
 ```
 
-The command displays the bearer token once. Store it in a secret manager or deployment secret, never in source control, logs, job metadata, or the database. SDIX stores only a SHA-256 digest and a lookup prefix. Revoke by setting the credential's `revoked_at` timestamp and disabling it. Revocation is permanent; issue a replacement instead.
+The command displays the bearer token once. Store it in a secret manager or deployment secret, never in source control, logs, job metadata, or the database. SDIX stores only a SHA-256 digest and a lookup prefix. Revocation is permanent; issue a replacement instead.
 
-Production must use HTTPS. The executor architecture additionally requires authenticated machine transport (prefer mTLS at the ingress/proxy); bearer credentials are application authentication, not a substitute for transport security.
+Production must use HTTPS. Use authenticated machine transport, preferably mTLS at the ingress/proxy. Bearer credentials are application authentication, not a substitute for transport security.
 
-## Claim
+## Claim and heartbeat
 
-`POST /api/v1/executor/claim/`
+- Claim: `POST /api/v1/executor/claim/`
+- Heartbeat: `POST /api/v1/executor/attempts/{attempt_id}/heartbeat/`
 
-Headers: `Authorization: Bearer <executor-token>`
+Both require `Authorization: Bearer <executor-token>`. Claim accepts an optional `lease_seconds` value from 30 to 300 seconds. It selects the oldest queued attempt using row locking and `SKIP LOCKED` where supported, assigns it to the authenticated executor, stores only the lease-token hash, and records a claim event. A successful response returns the one-time lease token and pinned snapshot/environment checksums. An empty queue returns HTTP 204.
 
-Optional JSON: `{"lease_seconds": 120}`
+Heartbeat requires the matching executor identity, lease-token digest, eligible attempt state, and unexpired lease. It extends the lease and records an event. The response never returns the lease token.
 
-Lease duration is limited to 30–300 seconds. The service atomically selects the oldest queued attempt (using `SELECT FOR UPDATE SKIP LOCKED` where supported), assigns it to the authenticated executor, stores only the lease-token hash, and records a claim event. A successful response returns the lease token once and the pinned snapshot/environment checksums. Empty queue returns HTTP 204.
+The executor receives no dataset contents, secrets, dependency artifacts, or researcher parameter values from these endpoints.
 
-The worker receives no dataset contents, secrets, dependency artifacts, or execution parameter values in this protocol milestone.
+## Lifecycle
 
-## Heartbeat
+- Start: `POST /api/v1/executor/attempts/{attempt_id}/start/`
+- Finish: `POST /api/v1/executor/attempts/{attempt_id}/finish/`
+- Cancellation acknowledgement: `POST /api/v1/executor/attempts/{attempt_id}/cancel-ack/`
+- Researcher cancellation: `POST /api/v1/projects/{project_id}/executions/{execution_id}/cancel/`
 
-`POST /api/v1/executor/attempts/{attempt_id}/heartbeat/`
+Executor lifecycle actions require both the executor bearer credential and the attempt's valid, unexpired lease token. Finish accepts a success or failure outcome. Success accepts a bounded metadata-only output manifest (names, media types, sizes, SHA-256 checksums, and relative storage keys); it does not upload or retrieve files.
 
-Headers: `Authorization: Bearer <executor-token>`
+Researcher cancellation immediately cancels queued work. Claimed or running work enters `cancelling` and is not marked cancelled until the executor acknowledges teardown or the lease expires. This avoids reporting a process stopped when SDIX has not received confirmation.
 
-JSON: `{"lease_token": "<claim-token>", "lease_seconds": 120}`
+## Lease recovery
 
-The request must match the executor identity, attempt state, token digest, and unexpired lease. The lease is extended and a heartbeat event is recorded. The response contains the attempt state and expiry, but never the token.
+Run `python backend/manage.py recover_execution_leases` periodically. The command processes expired claims/runs in bounded batches, retains the expired attempt as history, and creates a new queued attempt using the same pinned snapshot and environment checksums. Retries are bounded (three by default). At the limit, the execution fails with `lease_expired_max_attempts`. If cancellation was pending, expiry closes the execution as cancelled.
 
-## Current lifecycle and limitations
+The command is not scheduled by this milestone. Configure a production scheduler (for example, Celery Beat) before relying on automatic recovery.
 
-- Claim moves an attempt from queued to claimed. ResearchExecution remains queued.
-- Claiming and heartbeat are transactional and append execution events.
-- The database lock prevents duplicate claims on supported production databases. SQLite does not provide row-level locking and is suitable only for local tests/development.
-- No start, finish, cancellation acknowledgement, lease-expiry sweeper, retry policy, sandbox, artifact intake, or code execution endpoint exists yet.
-- A lease timeout does not currently recover the attempt. The recovery protocol is a later milestone.
-- Executor credentials are provisioned through a management command; there is no public credential-creation endpoint.
+## Security and production limitations
+
+- The API is a control plane only. There is no sandbox invocation, arbitrary code execution, dataset mounting, artifact intake, artifact preview, or artifact publication.
+- Output manifests are metadata, not proof that corresponding files exist or passed quarantine and review.
+- SQLite does not provide the row-level locking semantics required for safe concurrent claims. Validate claim/recovery concurrency against PostgreSQL before production.
+- Enforce HTTPS and preferably mTLS at the executor ingress.
+- Executor credential provisioning is a management command; there is no public credential-creation endpoint.
