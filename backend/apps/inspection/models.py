@@ -90,3 +90,36 @@ class FindingReview(models.Model):
         if not Membership.objects.filter(organization=self.finding.run.organization,user=self.reviewer,is_active=True).exists(): raise ValidationError('Reviewer must be an active organisation member.')
         super().save(*args,**kwargs)
     def delete(self,*args,**kwargs): raise ValidationError('Finding reviews are append-only.')
+
+
+class InspectionOutboxEvent(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PUBLISHED = "published", "Published"
+        DEAD = "dead", "Dead letter"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    event_type = models.CharField(max_length=80)
+    aggregate_id = models.UUIDField()
+    payload = models.JSONField(default=dict, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    next_attempt_at = models.DateTimeField()
+    last_error = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["status", "next_attempt_at"], name="inspect_outbox_due_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["event_type", "aggregate_id"],
+                name="inspect_outbox_event_uniq",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.event_type}:{self.aggregate_id} ({self.status})"

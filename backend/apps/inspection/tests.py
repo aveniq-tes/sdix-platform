@@ -10,7 +10,7 @@ from apps.organizations.models import Membership,Organization
 from apps.datasets.models import Dataset,DatasetVersion
 from apps.intake.models import Artifact
 from apps.intake.management.commands.scan_quarantine import process_artifact
-from .models import Finding,InspectionRun
+from .models import Finding,InspectionOutboxEvent,InspectionRun
 from .tasks import execute_inspection_task, recover_stale_inspections_task
 from .serializers import InspectionRunSerializer
 
@@ -39,32 +39,69 @@ class InspectionAPITests(TestCase):
   process_artifact(artifact.pk,FakeScanner())
   artifact.refresh_from_db()
  def start_run(self):
-  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   if response.status_code==201 and response.data['state']=='queued':
    execute_inspection_task.run(response.data['id'])
    run=InspectionRun.objects.get(pk=response.data['id'])
    response.data=InspectionRunSerializer(run).data
   return response
- def test_api_dispatches_and_returns_queued_without_running_inspector(self):
+ def test_api_persists_dispatch_instruction_with_queued_run(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
-  with patch('apps.inspection.views.execute_inspection_task.apply_async') as dispatch:
-   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   self.assertEqual(response.status_code,201)
   self.assertEqual(response.data['state'],'queued')
-  dispatch.assert_called_once()
-  self.assertEqual(dispatch.call_args.kwargs['queue'],'inspections')
-  self.assertEqual(dispatch.call_args.kwargs['args'],[response.data['id']])
-  self.assertEqual(InspectionRun.objects.get(pk=response.data['id']).state,'queued')
+  run=InspectionRun.objects.get(pk=response.data['id'])
+  event=InspectionOutboxEvent.objects.get(aggregate_id=run.pk,event_type='inspection.execute')
+  self.assertEqual(run.state,'queued')
+  self.assertEqual(event.status,InspectionOutboxEvent.Status.PENDING)
+  self.assertEqual(event.payload,{'run_id':str(run.pk)})
 
- def test_dispatch_failure_is_recorded_and_returns_service_unavailable(self):
+ def test_outbox_dispatch_marks_event_published(self):
+  from .tasks import dispatch_inspection_outbox_task
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
-  with patch('apps.inspection.views.execute_inspection_task.apply_async',side_effect=RuntimeError('broker unavailable')):
-   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
-  self.assertEqual(response.status_code,503)
-  self.assertEqual(response.data['state'],'failed')
-  self.assertEqual(response.data['error_code'],'worker_dispatch_failed')
-  self.assertEqual(InspectionRun.objects.get(pk=response.data['id']).state,'failed')
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  event=InspectionOutboxEvent.objects.get(aggregate_id=response.data['id'])
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async') as dispatch:
+   result=dispatch_inspection_outbox_task.run()
+  event.refresh_from_db()
+  self.assertEqual(result,{'published':1,'retried':0,'dead':0})
+  self.assertEqual(event.status,InspectionOutboxEvent.Status.PUBLISHED)
+  dispatch.assert_called_once_with(
+   args=[response.data['id']],
+   queue='inspections',
+   task_id=f'inspection-outbox-{event.pk}',
+  )
+
+ def test_outbox_dispatch_failure_is_retried_with_backoff(self):
+  from .tasks import dispatch_inspection_outbox_task
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  event=InspectionOutboxEvent.objects.get(aggregate_id=response.data['id'])
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async',side_effect=RuntimeError('redis unavailable')):
+   result=dispatch_inspection_outbox_task.run()
+  event.refresh_from_db()
+  self.assertEqual(result,{'published':0,'retried':1,'dead':0})
+  self.assertEqual(event.status,InspectionOutboxEvent.Status.PENDING)
+  self.assertEqual(event.attempts,1)
+  self.assertEqual(event.last_error,'broker_dispatch_failed')
+  self.assertGreater(event.next_attempt_at,timezone.now())
+
+ def test_outbox_event_moves_to_dead_letter_after_max_attempts(self):
+  from .tasks import dispatch_inspection_outbox_task, OUTBOX_MAX_ATTEMPTS
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  event=InspectionOutboxEvent.objects.get(aggregate_id=response.data['id'])
+  InspectionOutboxEvent.objects.filter(pk=event.pk).update(
+   attempts=OUTBOX_MAX_ATTEMPTS-1,
+   next_attempt_at=timezone.now()-timedelta(seconds=1),
+  )
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async',side_effect=RuntimeError('redis unavailable')):
+   result=dispatch_inspection_outbox_task.run()
+  event.refresh_from_db()
+  self.assertEqual(result,{'published':0,'retried':0,'dead':1})
+  self.assertEqual(event.status,InspectionOutboxEvent.Status.DEAD)
+  self.assertEqual(event.attempts,OUTBOX_MAX_ATTEMPTS)
 
  def test_csv_profile_creates_findings_without_raw_pii(self):
   raw=b'name,email,phone,score\nA,a@example.com,+233201234567,1\nB,b@example.com,+233201234568,1\nB,b@example.com,+233201234568,1\nC,,+233201234569,1\nD,d@example.com,+233201234570,1000\n'
@@ -113,7 +150,7 @@ class InspectionAPITests(TestCase):
 
  def test_stale_running_inspection_is_reclaimed_and_completed(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
-  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   run=InspectionRun.objects.get(pk=response.data['id'])
   InspectionRun.objects.filter(pk=run.pk).update(
@@ -130,7 +167,7 @@ class InspectionAPITests(TestCase):
 
  def test_recovery_task_redispatches_only_stale_running_jobs(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
-  with patch('apps.inspection.views.execute_inspection_task.apply_async'):
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   run=InspectionRun.objects.get(pk=response.data['id'])
   InspectionRun.objects.filter(pk=run.pk).update(
