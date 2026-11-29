@@ -56,6 +56,7 @@ class Artifact(models.Model):
     scanner_name = models.CharField(max_length=80, blank=True)
     scanner_version = models.CharField(max_length=80, blank=True)
     scan_details = models.JSONField(default=dict, blank=True)
+    scan_token = models.UUIDField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
