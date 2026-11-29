@@ -81,6 +81,11 @@ def _verify_artifact_binding(*, artifact, organization, file_record, require_cle
         raise ValidationError("Each manifest file must be bound to a persisted intake artifact.")
     if artifact.dataset_version.dataset.organization_id != organization.pk:
         raise ValidationError("Artifact belongs to a different organization.")
+    version = artifact.dataset_version
+    if version.checksum_sha256.lower() != artifact.checksum_sha256.lower():
+        raise ValidationError("Dataset version checksum does not match its intake artifact.")
+    if version.byte_size != artifact.byte_size:
+        raise ValidationError("Dataset version size does not match its intake artifact.")
     if artifact.checksum_sha256.lower() != file_record["sha256"]:
         raise ValidationError("Artifact checksum does not match the review manifest.")
     if artifact.byte_size != file_record["size_bytes"]:
@@ -106,6 +111,8 @@ def _verify_artifact_binding(*, artifact, organization, file_record, require_cle
         expected_path = storage_root.joinpath(*relative_parts.parts)
         if stored_path != expected_path:
             raise ValidationError("Artifact storage path is not canonical.")
+        if stored_path.suffix.lower() != file_record["extension"]:
+            raise ValidationError("Stored artifact extension does not match the review manifest.")
         mini_manifest = {
             "manifest_version": 1,
             "status": "review_required",
