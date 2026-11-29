@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -55,7 +56,14 @@ class QuarantineScanOutboxTests(TransactionTestCase):
         self.assertEqual(self.event.attempts, 0)
 
     def test_dispatch_publishes_to_dedicated_scanning_queue(self):
-        with patch("apps.intake.tasks.scan_quarantine_artifact_task.apply_async") as publish:
+        def assert_committed_before_publish(**kwargs):
+            self.assertFalse(connection.in_atomic_block)
+            self.assertTrue(Artifact.objects.filter(pk=self.artifact.pk).exists())
+
+        with patch(
+            "apps.intake.tasks.scan_quarantine_artifact_task.apply_async",
+            side_effect=assert_committed_before_publish,
+        ) as publish:
             result = dispatch_quarantine_scan_outbox_task()
         self.event.refresh_from_db()
         self.assertEqual(result, {"scheduled": 1})
