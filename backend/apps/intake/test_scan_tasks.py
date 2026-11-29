@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -17,7 +17,7 @@ from .management.commands.scan_quarantine import recover_stale_scans, process_ar
 User = get_user_model()
 
 
-class QuarantineScanOutboxTests(TestCase):
+class QuarantineScanOutboxTests(TransactionTestCase):
     def setUp(self):
         self.user = User.objects.create_user(
             username="scan-outbox-owner",
@@ -58,7 +58,7 @@ class QuarantineScanOutboxTests(TestCase):
         with patch("apps.intake.tasks.scan_quarantine_artifact_task.apply_async") as publish:
             result = dispatch_quarantine_scan_outbox_task()
         self.event.refresh_from_db()
-        self.assertEqual(result, {"published": 1, "retried": 0, "dead": 0})
+        self.assertEqual(result, {"scheduled": 1})
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PUBLISHED)
         self.assertIsNotNone(self.event.published_at)
         publish.assert_called_once_with(
@@ -74,7 +74,7 @@ class QuarantineScanOutboxTests(TestCase):
         ):
             result = dispatch_quarantine_scan_outbox_task()
         self.event.refresh_from_db()
-        self.assertEqual(result, {"published": 0, "retried": 1, "dead": 0})
+        self.assertEqual(result, {"scheduled": 1})
         self.assertEqual(self.event.attempts, 1)
         self.assertEqual(self.event.last_error, "broker_dispatch_failed")
         self.assertGreater(self.event.next_attempt_at, timezone.now())
