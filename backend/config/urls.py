@@ -60,6 +60,7 @@ urlpatterns = [
     path("api/v1/", include("apps.research_activity.urls")),
     path("api/v1/", include("apps.research_execution.urls")),
     path("api/v1/", include("apps.audit.urls")),
+    path("api/v1/", include("apps.artifact_reviews.urls")),
     path("api/v1/", include("apps.intake.urls")),
     path("api/v1/", include("apps.evidence.urls")),
     path("api/v1/", include("apps.policy.urls")),
