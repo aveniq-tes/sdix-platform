@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -79,6 +80,8 @@ class InspectionAPITests(TestCase):
 
 class InspectionTenantSecurityTests(TestCase):
  def setUp(self):
+  # Reset throttle buckets so request limits do not contaminate isolation tests.
+  cache.clear()
   from django.core.files.uploadedfile import SimpleUploadedFile
   from apps.authn.services import create_api_key
 

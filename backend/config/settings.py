@@ -177,6 +177,26 @@ AUTHENTICATION_CLASSES = [
 if DEBUG:
     AUTHENTICATION_CLASSES.insert(2, "rest_framework.authentication.BasicAuthentication")
 
+# Shared cache is required for reliable throttling across multiple workers/instances.
+# Redis is optional for local development; production should configure REDIS_URL.
+REDIS_URL = os.getenv("REDIS_URL", "").strip()
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "TIMEOUT": 300,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "sdix-local-throttle-cache",
+            "TIMEOUT": 300,
+        }
+    }
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": AUTHENTICATION_CLASSES,
     "DEFAULT_RENDERER_CLASSES": [
@@ -184,6 +204,17 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "apps.authn.throttling.APIKeyRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("SDIX_THROTTLE_ANON_RATE", "30/min"),
+        "user": os.getenv("SDIX_THROTTLE_USER_RATE", "120/min"),
+        "api_key": os.getenv("SDIX_THROTTLE_API_KEY_RATE", "240/min"),
+        "inspection": os.getenv("SDIX_THROTTLE_INSPECTION_RATE", "5/min"),
+    },
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
         "apps.authn.permissions.APIKeyScopePermission",
