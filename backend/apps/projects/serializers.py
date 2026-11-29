@@ -6,7 +6,7 @@ from .models import ProjectDataset, ResearchProject
 class ResearchProjectSerializer(serializers.ModelSerializer):
     organization_id = serializers.UUIDField(read_only=True)
     created_by = serializers.CharField(source="created_by.username", read_only=True)
-    dataset_count = serializers.IntegerField(read_only=True)
+    dataset_count = serializers.SerializerMethodField()
 
     class Meta:
         model = ResearchProject
@@ -31,6 +31,12 @@ class ResearchProjectSerializer(serializers.ModelSerializer):
             "updated_at",
             "dataset_count",
         ]
+
+    def get_dataset_count(self, obj):
+        annotated_count = getattr(obj, "dataset_count", None)
+        if annotated_count is not None:
+            return annotated_count
+        return obj.dataset_links.count()
 
     def validate_objectives(self, value):
         if not isinstance(value, list):
