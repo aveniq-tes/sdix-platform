@@ -99,3 +99,62 @@ class ArtifactReviewAPITests(TestCase):
     def test_review_is_org_scoped_on_detail(self):
         self.client.force_authenticate(self.owner)
         self.assertEqual(self.client.get(self._detail_url(org=self.other_org)).status_code, 404)
+
+    def test_invalid_status_filter_is_rejected(self):
+        self.client.force_authenticate(self.owner)
+        response = self.client.get(self._list_url(), {"status": "unknown"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_api_key_can_read_detail_with_read_scope(self):
+        _, token = create_api_key(
+            organization=self.org, user=self.owner, name="review detail",
+            scopes=["artifact_reviews.read"],
+        )
+        response = APIClient().get(
+            self._detail_url(), HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["id"], str(self.review.pk))
+
+    def test_api_key_write_scope_can_decide(self):
+        _, token = create_api_key(
+            organization=self.org, user=self.owner, name="review decision",
+            scopes=["artifact_reviews.write"],
+        )
+        response = APIClient().post(
+            self._decision_url(),
+            {
+                "decision": "reject",
+                "reason": "Rejected after review.",
+                "manifest_sha256": self.review.manifest_sha256,
+            },
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "rejected")
+
+    def test_blocked_review_cannot_be_approved_via_api(self):
+        blocked = create_review(
+            organization=self.org, actor=self.owner,
+            quarantine_reference="private-blocked-ref",
+            manifest={"manifest_sha256": "d" * 64},
+            report={
+                "status": "blocked_scan",
+                "approval_allowed": False,
+                "manifest_sha256": "d" * 64,
+            },
+        )
+        self.client.force_authenticate(self.auditor)
+        response = self.client.post(
+            self._decision_url(review=blocked),
+            {
+                "decision": "approve",
+                "reason": "Attempted override.",
+                "manifest_sha256": "d" * 64,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        blocked.refresh_from_db()
+        self.assertEqual(blocked.status, "blocked")
