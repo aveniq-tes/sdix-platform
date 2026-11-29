@@ -2,9 +2,9 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification]
+    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging]
   pull_request:
-    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept]
+    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging]
 
 jobs:
   checks:
