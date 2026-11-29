@@ -86,7 +86,10 @@ class PostgresExecutorConcurrencyTests(TransactionTestCase):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
-                return fn()
+                try:
+                    return fn()
+                except Exception as exc:
+                    return exc
             finally:
                 close_old_connections()
 
