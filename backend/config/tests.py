@@ -1,11 +1,9 @@
 from unittest.mock import patch
 
-from django.core.cache import cache
-from django.test import SimpleTestCase
-from django.urls import reverse
+from django.test import TestCase
 
 
-class HealthEndpointTests(SimpleTestCase):
+class HealthEndpointTests(TestCase):
     def test_liveness_endpoint_is_lightweight(self):
         with patch("config.urls.connection.ensure_connection", side_effect=AssertionError("liveness must not check database")):
             response = self.client.get("/health/live/")
