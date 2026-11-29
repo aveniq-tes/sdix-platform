@@ -61,6 +61,8 @@ class ArtifactReviewDetailView(generics.RetrieveAPIView):
     serializer_class = ArtifactReviewSerializer
     permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     required_scopes = {"GET": ["artifact_reviews.read"]}
+    lookup_field = "id"
+    lookup_url_kwarg = "review_id"
 
     def get_queryset(self):
         organization = _organization_for_request(
@@ -86,7 +88,7 @@ class ArtifactReviewDecisionView(APIView):
         serializer = ArtifactReviewDecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            decided, event = decide_review(
+            decided, _event = decide_review(
                 review_id=review.pk,
                 actor=request.user,
                 decision=serializer.validated_data["decision"],
