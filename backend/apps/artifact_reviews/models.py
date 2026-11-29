@@ -1,4 +1,5 @@
 import uuid
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 class ArtifactReview(models.Model):
@@ -9,7 +10,7 @@ class ArtifactReview(models.Model):
         REJECTED="rejected","Rejected"
     id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
     organization=models.ForeignKey("organizations.Organization",on_delete=models.PROTECT,related_name="artifact_reviews")
-    created_by=models.ForeignKey("auth.User",on_delete=models.PROTECT,related_name="artifact_reviews_created")
+    created_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name="artifact_reviews_created")
     quarantine_reference=models.CharField(max_length=500)
     manifest_sha256=models.CharField(max_length=64,db_index=True)
     manifest_snapshot=models.JSONField()
@@ -32,7 +33,7 @@ class ArtifactReview(models.Model):
 class ArtifactReviewEvent(models.Model):
     id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
     review=models.ForeignKey(ArtifactReview,on_delete=models.PROTECT,related_name="events")
-    actor=models.ForeignKey("auth.User",on_delete=models.PROTECT,related_name="artifact_review_events")
+    actor=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name="artifact_review_events")
     event_type=models.CharField(max_length=40)
     from_status=models.CharField(max_length=20,blank=True)
     to_status=models.CharField(max_length=20)
