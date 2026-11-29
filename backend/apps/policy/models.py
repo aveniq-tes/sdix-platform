@@ -76,8 +76,14 @@ class AccessGrant(models.Model):
             raise ValidationError("Inactive users cannot receive grants.")
         if self.subject_organization_id and self.subject_organization_id == self.organization_id:
             raise ValidationError("A tenant cannot grant itself rights through a subject-organisation grant.")
-        if self.evidence_item_id and self.evidence_item.organization_id != self.organization_id:
-            raise ValidationError("Grant evidence must belong to the grant organisation.")
+        if self.evidence_item_id:
+            evidence = self.evidence_item
+            if evidence.organization_id != self.organization_id:
+                raise ValidationError("Grant evidence must belong to the grant organisation.")
+            if evidence.dataset_id and evidence.dataset_id != self.dataset_id:
+                raise ValidationError("Grant evidence must belong to the grant dataset.")
+            if evidence.dataset_version_id and evidence.dataset_version_id != self.dataset_version_id:
+                raise ValidationError("Grant evidence version must match the grant version scope.")
         if not Membership.objects.filter(
             organization=self.organization,
             user_id=self.grantor_id,
