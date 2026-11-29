@@ -57,6 +57,8 @@ class ResearchExecutionPlanningTests(TestCase):
         row = ResearchExecution.objects.get(pk=execution.data["id"])
         self.assertEqual(row.state, ResearchExecution.State.PLANNED)
         self.assertEqual(row.snapshot_sha256, self.snapshot.manifest_sha256)
+        self.assertEqual(row.environment_sha256, row.environment.profile_sha256)
+        self.assertEqual(row.environment.profile_sha256, row.environment.calculate_profile_sha256())
         self.assertEqual(row.parameters["seed"], 42)
 
     def test_container_environment_requires_immutable_digest(self):
