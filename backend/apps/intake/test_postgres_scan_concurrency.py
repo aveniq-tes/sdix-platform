@@ -4,6 +4,7 @@ Independent connections and real transactions are required: SQLite cannot
 verify the row-locking behavior used by the retry and dispatcher services.
 """
 import threading
+from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
@@ -11,12 +12,14 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import close_old_connections, connection
 from django.test import TransactionTestCase, skipUnlessDBFeature
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.audit.models import AuditEvent
 from apps.datasets.models import Dataset
 from apps.intake.models import Artifact, ArtifactScanOutboxEvent
 from apps.intake.tasks import dispatch_quarantine_scan_outbox_task
+from apps.intake.management.commands.scan_quarantine import recover_stale_scans
 from apps.organizations.models import Membership, Organization
 
 
@@ -192,6 +195,26 @@ class PostgresArtifactScanConcurrencyTests(TransactionTestCase):
             AuditEvent.objects.filter(
                 organization=self.organization,
                 event_type="artifact.scan.dispatched",
+                target_id=str(self.artifact.pk),
+            ).count(),
+            1,
+        )
+
+    def test_expired_dispatch_reservation_is_recovered(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DISPATCHING
+        self.event.dispatching_at = timezone.now() - timedelta(minutes=2)
+        self.event.save(update_fields=["status", "dispatching_at"])
+
+        recovered = recover_stale_scans(stale_minutes=1)
+
+        self.event.refresh_from_db()
+        self.assertEqual(recovered, 1)
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
+        self.assertIsNone(self.event.dispatching_at)
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                organization=self.organization,
+                event_type="artifact.scan.dispatch_recovery_scheduled",
                 target_id=str(self.artifact.pk),
             ).count(),
             1,
