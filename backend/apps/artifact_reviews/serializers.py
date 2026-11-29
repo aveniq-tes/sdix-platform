@@ -17,6 +17,24 @@ class ArtifactReviewEventSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ArtifactReviewListSerializer(serializers.ModelSerializer):
+    created_by_username = serializers.CharField(
+        source="created_by.username", read_only=True, default=None
+    )
+    gate_status = serializers.CharField(
+        source="inspection_report.status", read_only=True, default="unknown"
+    )
+    event_count = serializers.IntegerField(source="events.count", read_only=True)
+
+    class Meta:
+        model = ArtifactReview
+        fields = [
+            "id", "status", "manifest_sha256", "gate_status", "event_count",
+            "created_by_username", "created_at", "updated_at",
+        ]
+        read_only_fields = fields
+
+
 class ArtifactReviewSerializer(serializers.ModelSerializer):
     created_by_username = serializers.CharField(
         source="created_by.username", read_only=True, default=None
