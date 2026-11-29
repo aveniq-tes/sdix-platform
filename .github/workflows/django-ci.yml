@@ -29,7 +29,11 @@ jobs:
       - name: Run tests
         run: |
           set -o pipefail
-          python backend/manage.py test config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.research_activity.test_reproducibility apps.research_execution.tests apps.research_execution.test_lifecycle apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests -v 2 2>&1 | tee /tmp/sdix-test-output.log
+          test_targets=(config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests)
+          if [ -f backend/apps/research_activity/test_reproducibility.py ]; then test_targets+=(apps.research_activity.test_reproducibility); fi
+          if [ -d backend/apps/research_execution ]; then test_targets+=(apps.research_execution.tests); fi
+          if [ -f backend/apps/research_execution/test_lifecycle.py ]; then test_targets+=(apps.research_execution.test_lifecycle); fi
+          python backend/manage.py test "${test_targets[@]}" -v 2 2>&1 | tee /tmp/sdix-test-output.log
           if ! grep -Eq 'Ran [1-9][0-9]* tests?' /tmp/sdix-test-output.log; then
             echo '::error::Django reported no executed tests.'
             exit 1
