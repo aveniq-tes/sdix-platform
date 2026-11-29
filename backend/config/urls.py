@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import admin
 from django.core.cache import cache
 from django.db import connection
@@ -50,7 +51,7 @@ def health_ready(request):
 health_check = health_live
 
 urlpatterns = [
-    path("secure-console/", admin.site.urls),
+    path(settings.SDIX_CMS_PATH, admin.site.urls),
     path("health/", health_live, name="health"),
     path("health/live/", health_live, name="health-live"),
     path("health/ready/", health_ready, name="health-ready"),
