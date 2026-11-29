@@ -10,8 +10,11 @@ def _require_reviewer(review,actor):
 @transaction.atomic
 def create_review(*,organization,actor,quarantine_reference,manifest,report):
     if not actor or not actor.is_authenticated: raise PermissionDenied("Authenticated actor required.")
+    membership=Membership.objects.filter(organization=organization,user=actor,is_active=True).first()
+    if membership is None: raise PermissionDenied("Active organization membership required for intake.")
     digest=manifest.get("manifest_sha256") if isinstance(manifest,dict) else None
-    if not isinstance(digest,str) or len(digest)!=64: raise ValidationError("Verified manifest digest required.")
+    if not isinstance(digest,str) or len(digest)!=64 or any(ch not in "0123456789abcdef" for ch in digest.lower()): raise ValidationError("Verified SHA-256 digest required.")
+    if not isinstance(quarantine_reference,str) or not quarantine_reference.strip() or len(quarantine_reference)>500: raise ValidationError("Opaque quarantine reference required.")
     if not isinstance(report,dict) or report.get("manifest_sha256")!=digest: raise ValidationError("Inspection report must be bound to the same manifest digest.")
     pending=report.get("approval_allowed") is True and report.get("status")=="eligible_for_human_review"
     status=ArtifactReview.Status.REVIEW_PENDING if pending else ArtifactReview.Status.BLOCKED
