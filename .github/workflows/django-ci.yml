@@ -2,7 +2,7 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept]
+    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification]
   pull_request:
     branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept]
 
@@ -37,3 +37,6 @@ jobs:
 
       - name: Executor host preflight unit tests
         run: python -m unittest discover -s backend/executor_runtime -p 'test_*.py' -v
+
+      - name: Sandbox isolation probe unit tests
+        run: python -m unittest discover -s backend/executor_runtime -p 'test_isolation_probe.py' -v
