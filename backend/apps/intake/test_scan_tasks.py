@@ -9,10 +9,15 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.audit.models import AuditEvent
 from apps.datasets.models import Dataset
 from apps.organizations.models import Membership, Organization
 from .models import Artifact, ArtifactScanOutboxEvent
-from .tasks import dispatch_quarantine_scan_outbox_task, scan_quarantine_artifact_task
+from .tasks import (
+    _record_dispatch_failure,
+    dispatch_quarantine_scan_outbox_task,
+    scan_quarantine_artifact_task,
+)
 from .management.commands.scan_quarantine import recover_stale_scans, process_artifact
 
 User = get_user_model()
@@ -74,6 +79,13 @@ class QuarantineScanOutboxTests(TransactionTestCase):
             queue="scanning",
             task_id=f"artifact-scan-outbox-{self.event.pk}",
         )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                organization=self.organization,
+                event_type="artifact.scan.dispatched",
+                target_id=str(self.artifact.pk),
+            ).exists()
+        )
 
     def test_broker_failure_is_retried_without_leaking_exception_text(self):
         with patch(
@@ -86,6 +98,52 @@ class QuarantineScanOutboxTests(TransactionTestCase):
         self.assertEqual(self.event.attempts, 1)
         self.assertEqual(self.event.last_error, "broker_dispatch_failed")
         self.assertGreater(self.event.next_attempt_at, timezone.now())
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                organization=self.organization,
+                event_type="artifact.scan.dispatch_retry_scheduled",
+                target_id=str(self.artifact.pk),
+            ).exists()
+        )
+
+    def test_dispatch_dead_letters_after_bounded_failures_and_audits_it(self):
+        for _ in range(12):
+            _record_dispatch_failure(
+                self.event.pk, RuntimeError("private broker diagnostic")
+            )
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        self.assertEqual(self.event.attempts, 12)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                organization=self.organization,
+                event_type="artifact.scan.dispatch_dead_lettered",
+                target_id=str(self.artifact.pk),
+            ).exists()
+        )
+
+    def test_scanner_start_and_completion_are_audited(self):
+        class CleanScanner:
+            def scan_stream(inner_self, source, max_bytes):
+                return {
+                    "result": "clean",
+                    "response": "stream: OK",
+                    "bytes_scanned": self.artifact.byte_size,
+                }
+
+            def version(inner_self):
+                return "ClamAV test build"
+
+        result = process_artifact(self.artifact.pk, CleanScanner())
+        self.assertEqual(result, Artifact.State.CLEAN)
+        event_types = set(
+            AuditEvent.objects.filter(
+                organization=self.organization,
+                target_id=str(self.artifact.pk),
+            ).values_list("event_type", flat=True)
+        )
+        self.assertIn("artifact.scan.started", event_types)
+        self.assertIn("artifact.scan.completed", event_types)
 
     def test_scan_task_delegates_to_existing_fail_closed_scanner(self):
         with patch("apps.intake.tasks.process_artifact", return_value=Artifact.State.CLEAN) as process:
@@ -136,3 +194,10 @@ class QuarantineScanOutboxTests(TransactionTestCase):
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
         self.assertIsNone(self.event.published_at)
         self.assertEqual(self.event.last_error, "stale_scan_recovered")
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                organization=self.organization,
+                event_type="artifact.scan.recovery_scheduled",
+                target_id=str(self.artifact.pk),
+            ).exists()
+        )
