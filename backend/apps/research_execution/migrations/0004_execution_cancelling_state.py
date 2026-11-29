@@ -11,9 +11,8 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 max_length=16,
                 choices=[
-                    ("planned", "Planned"), ("queued", "Queued"), ("running", "Running"),
-                    ("cancelling", "Cancelling"), ("succeeded", "Succeeded"),
-                    ("failed", "Failed"), ("cancelled", "Cancelled"),
+                    ("planned", "Planned"), ("queued", "Queued"), ("running", "Running"), ("succeeded", "Succeeded"),
+                    ("failed", "Failed"), ("cancelling", "Cancelling"), ("cancelled", "Cancelled"),
                 ],
                 default="planned",
             ),
