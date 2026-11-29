@@ -123,7 +123,7 @@ class ResearchExecution(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["project", "state", "created_at"], name="research_exec_project_state_idx"),
+            models.Index(fields=["project", "state", "created_at"], name="res_exec_proj_state_idx"),
         ]
 
     def clean(self):
