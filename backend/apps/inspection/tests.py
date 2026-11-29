@@ -87,6 +87,22 @@ class InspectionAPITests(TestCase):
   self.assertEqual(event.last_error,'broker_dispatch_failed')
   self.assertGreater(event.next_attempt_at,timezone.now())
 
+ def test_outbox_event_moves_to_dead_letter_after_max_attempts(self):
+  from .tasks import dispatch_inspection_outbox_task, OUTBOX_MAX_ATTEMPTS
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  event=InspectionOutboxEvent.objects.get(aggregate_id=response.data['id'])
+  InspectionOutboxEvent.objects.filter(pk=event.pk).update(
+   attempts=OUTBOX_MAX_ATTEMPTS-1,
+   next_attempt_at=timezone.now()-timedelta(seconds=1),
+  )
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async',side_effect=RuntimeError('redis unavailable')):
+   result=dispatch_inspection_outbox_task.run()
+  event.refresh_from_db()
+  self.assertEqual(result,{'published':0,'retried':0,'dead':1})
+  self.assertEqual(event.status,InspectionOutboxEvent.Status.DEAD)
+  self.assertEqual(event.attempts,OUTBOX_MAX_ATTEMPTS)
+
  def test_csv_profile_creates_findings_without_raw_pii(self):
   raw=b'name,email,phone,score\nA,a@example.com,+233201234567,1\nB,b@example.com,+233201234568,1\nB,b@example.com,+233201234568,1\nC,,+233201234569,1\nD,d@example.com,+233201234570,1000\n'
   artifact=self.upload(raw);self.mark_clean(artifact)
