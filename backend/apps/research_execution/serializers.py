@@ -24,7 +24,7 @@ class ResearchExecutionSerializer(serializers.ModelSerializer):
     class Meta:
         model = ResearchExecution
         fields = [
-            "id", "snapshot_id", "environment_id", "snapshot_sha256",
+            "id", "snapshot_id", "environment_id", "snapshot_sha256", "environment_sha256",
             "entrypoint", "parameters", "state", "output_manifest",
             "error_code", "executor_name", "executor_version",
             "requested_by", "created_at", "started_at", "finished_at",
