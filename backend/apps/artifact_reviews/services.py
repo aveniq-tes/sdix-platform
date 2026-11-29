@@ -1,5 +1,6 @@
 from pathlib import PurePosixPath
 import hashlib
+import hmac
 import json
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -34,7 +35,7 @@ def _validated_manifest_files(manifest):
     except (TypeError, ValueError) as exc:
         raise ValidationError("Manifest must contain valid JSON values.") from exc
     calculated_digest = hashlib.sha256(canonical).hexdigest()
-    if not hashlib.compare_digest(supplied_digest.lower(), calculated_digest):
+    if not hmac.compare_digest(supplied_digest.lower(), calculated_digest):
         raise ValidationError("Manifest digest does not match its contents.")
     files = manifest.get("files")
     if not isinstance(files, list) or not files or len(files) > 250:
