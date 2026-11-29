@@ -47,7 +47,7 @@ class OrganizationArtifactReviewListView(generics.ListAPIView):
         )
         queryset = ArtifactReview.objects.filter(organization=organization).select_related(
             "created_by"
-        ).prefetch_related("events", "events__actor")
+        ).prefetch_related("events", "events__actor", "files")
         status_filter = self.request.query_params.get("status")
         if status_filter:
             allowed = {choice[0] for choice in ArtifactReview.Status.choices}
