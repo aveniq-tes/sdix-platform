@@ -1,18 +1,24 @@
-import os
 from pathlib import Path
 
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.http import FileResponse
-from rest_framework import permissions, status
+from rest_framework import permissions
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.views import APIView
 
+from executor_runtime.quarantine_integrity import QuarantineIntegrityError
 from apps.audit.models import AuditEvent
 from apps.authn.models import APIKey
 from apps.authn.permissions import APIKeyScopePermission
 from apps.intake.downloads import open_verified_artifact
 from apps.intake.models import Artifact
 from apps.organizations.models import Membership, Organization
+
+
+class ArtifactIntegrityConflict(APIException):
+    status_code = 409
+    default_detail = "Artifact integrity verification failed; download blocked."
+    default_code = "artifact_integrity_conflict"
 
 
 class ApprovedArtifactDownloadView(APIView):
@@ -56,7 +62,7 @@ class ApprovedArtifactDownloadView(APIView):
 
         try:
             verified_file = open_verified_artifact(artifact)
-        except Exception as exc:
+        except (QuarantineIntegrityError, OSError, ValueError) as exc:
             AuditEvent.objects.create(
                 organization=organization,
                 actor=request.user,
@@ -68,23 +74,21 @@ class ApprovedArtifactDownloadView(APIView):
                     "manifest_sha256": artifact.review_file.review.manifest_sha256,
                 },
             )
-            raise APIException(
-                "Artifact integrity verification failed; download blocked."
-            ) from exc
-        else:
-            AuditEvent.objects.create(
-                organization=organization,
-                actor=request.user,
-                event_type="artifact.downloaded",
-                target_type="artifact",
-                target_id=str(artifact.pk),
-                metadata={
-                    "review_id": str(artifact.review_file.review_id),
-                    "manifest_sha256": artifact.review_file.review.manifest_sha256,
-                    "sha256": artifact.checksum_sha256,
-                    "byte_size": artifact.byte_size,
-                },
-            )
+            raise ArtifactIntegrityConflict() from exc
+
+        AuditEvent.objects.create(
+            organization=organization,
+            actor=request.user,
+            event_type="artifact.downloaded",
+            target_type="artifact",
+            target_id=str(artifact.pk),
+            metadata={
+                "review_id": str(artifact.review_file.review_id),
+                "manifest_sha256": artifact.review_file.review.manifest_sha256,
+                "sha256": artifact.checksum_sha256,
+                "byte_size": artifact.byte_size,
+            },
+        )
 
         filename = f"artifact-{artifact.pk}{Path(artifact.file.name).suffix.lower()}"
         response = FileResponse(
