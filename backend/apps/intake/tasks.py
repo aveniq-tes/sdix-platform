@@ -28,7 +28,7 @@ def _record_dispatch_failure(event_id, exc):
         event = (
             ArtifactScanOutboxEvent.objects.select_for_update()
             .select_related("artifact__dataset_version__dataset")
-            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
+            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.DISPATCHING)
             .first()
         )
         if event is None:
@@ -56,6 +56,7 @@ def _record_dispatch_failure(event_id, exc):
                 "attempts",
                 "last_error",
                 "status",
+                "dispatching_at",
                 "next_attempt_at",
             ]
         )
@@ -97,9 +98,10 @@ def _publish_scan_event(event_id, artifact_id):
         if event is None:
             return "ignored"
         event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
+        event.dispatching_at = None
         event.published_at = timezone.now()
         event.last_error = ""
-        event.save(update_fields=["status", "published_at", "last_error"])
+        event.save(update_fields=["status", "dispatching_at", "published_at", "last_error"])
         record_event(
             organization=event.artifact.dataset_version.dataset.organization,
             actor=None,
@@ -138,6 +140,13 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
             if event is None:
                 continue
 
+            # Reserve the event before releasing the row lock. Without this
+            # persisted claim, two dispatchers can both register on-commit
+            # callbacks and publish the same pending event.
+            ArtifactScanOutboxEvent.objects.filter(pk=event["id"]).update(
+                status=ArtifactScanOutboxEvent.Status.DISPATCHING,
+                dispatching_at=timezone.now(),
+            )
             transaction.on_commit(
                 lambda event_id=event["id"], artifact_id=event["artifact_id"]:
                     _publish_scan_event(event_id, artifact_id)
