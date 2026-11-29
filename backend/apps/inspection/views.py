@@ -12,7 +12,7 @@ from apps.organizations.models import Membership
 from apps.datasets.models import Dataset,DatasetVersion
 from apps.intake.models import Artifact
 from apps.audit.services import record_event
-from .models import Finding,FindingReview,InspectionRun
+from .models import Finding,FindingReview,InspectionOutboxEvent,InspectionRun
 from .serializers import FindingReviewSerializer,FindingSerializer,InspectionRunSerializer
 from .tasks import execute_inspection_task
 
@@ -80,19 +80,15 @@ class InspectionRunListCreateView(generics.GenericAPIView):
         with transaction.atomic():
             run=InspectionRun.objects.create(organization=dataset.organization,dataset_version=version,artifact=artifact,requested_by=request.user,config={'max_bytes':20*1024*1024,'max_records':25000})
             record_event(organization=dataset.organization,actor=request.user,event_type='inspection.created',target_type='inspection_run',target_id=run.pk,request=request,metadata={'status':'queued'})
+            # Save the dispatch instruction in the same transaction as the run.
+            InspectionOutboxEvent.objects.create(
+                event_type="inspection.execute",
+                aggregate_id=run.pk,
+                payload={"run_id": str(run.pk)},
+                next_attempt_at=timezone.now(),
+            )
 
-        # The record is committed before dispatch so the worker can reliably
-        # load it. The request does not perform the inspection itself.
-        try:
-            execute_inspection_task.apply_async(args=[str(run.pk)],queue="inspections")
-        except Exception:
-            logger.exception("Failed to dispatch inspection run %s",run.pk)
-            run.state=InspectionRun.State.FAILED
-            run.error_code="worker_dispatch_failed"
-            run.finished_at=timezone.now()
-            run.save(update_fields=["state","error_code","finished_at"])
-            record_event(organization=dataset.organization,actor=request.user,event_type='inspection.failed',target_type='inspection_run',target_id=run.pk,request=request,metadata={'status':'failed','reason':'dispatch_failure'})
-            return Response(InspectionRunSerializer(run).data,status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        # A separate dispatcher delivers this durable instruction to Redis.
         return Response(InspectionRunSerializer(run).data,status=status.HTTP_201_CREATED)
 
 class InspectionRunDetailView(generics.RetrieveAPIView):
