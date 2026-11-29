@@ -128,6 +128,7 @@ class ResearchExecution(models.Model):
         RUNNING = "running", "Running"
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
+        CANCELLING = "cancelling", "Cancelling"
         CANCELLED = "cancelled", "Cancelled"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -193,8 +194,9 @@ class ResearchExecution(models.Model):
                 raise ValidationError("Execution inputs are immutable.")
             transitions = {
                 self.State.PLANNED: {self.State.QUEUED, self.State.CANCELLED, self.State.FAILED},
-                self.State.QUEUED: {self.State.RUNNING, self.State.CANCELLED, self.State.FAILED},
-                self.State.RUNNING: {self.State.SUCCEEDED, self.State.FAILED, self.State.CANCELLED},
+                self.State.QUEUED: {self.State.RUNNING, self.State.CANCELLING, self.State.CANCELLED, self.State.FAILED},
+                self.State.RUNNING: {self.State.QUEUED, self.State.SUCCEEDED, self.State.FAILED, self.State.CANCELLING, self.State.CANCELLED},
+                self.State.CANCELLING: {self.State.CANCELLED, self.State.FAILED},
                 self.State.SUCCEEDED: set(),
                 self.State.FAILED: set(),
                 self.State.CANCELLED: set(),
