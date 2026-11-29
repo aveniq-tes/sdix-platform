@@ -45,7 +45,9 @@ class ReproducibilitySnapshotListCreateView(generics.GenericAPIView):
         project, member = project_access(request, project_id)
         if not member or member.role == Membership.Role.AUDITOR:
             raise PermissionDenied("Read-only membership.")
-        # Serialize snapshot numbering for this project under concurrent requests.\n        project = ResearchProject.objects.select_for_update().get(pk=project.pk)\n        snapshot = create_reproducibility_snapshot(project, request.user)
+        # Serialize snapshot numbering for this project under concurrent requests.
+        project = ResearchProject.objects.select_for_update().get(pk=project.pk)
+        snapshot = create_reproducibility_snapshot(project, request.user)
         record_event(
             organization=project.organization, actor=request.user,
             event_type="research_snapshot.created", target_type="research_snapshot",
