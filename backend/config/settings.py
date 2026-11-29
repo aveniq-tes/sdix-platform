@@ -239,3 +239,9 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_SOFT_TIME_LIMIT = int(os.getenv("SDIX_CELERY_TASK_SOFT_TIME_LIMIT", "240"))
 CELERY_TASK_TIME_LIMIT = int(os.getenv("SDIX_CELERY_TASK_TIME_LIMIT", "300"))
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# Inspection jobs use an explicit queue so worker capacity can be scaled separately.
+CELERY_TASK_ROUTES = {
+    "sdix.inspection.execute": {"queue": "inspections"},
+    "sdix.worker.healthcheck": {"queue": "inspections"},
+}
