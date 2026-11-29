@@ -67,6 +67,10 @@ class ArtifactReviewAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("quarantine_reference", response.data)
         self.assertEqual(response.data["manifest_sha256"], self.review.manifest_sha256)
+        self.assertNotIn("manifest_snapshot", response.data)
+        self.assertNotIn("inspection_report", response.data)
+        self.assertEqual(response.data["file_count"], 1)
+        self.assertEqual(response.data["gate_status"], "eligible_for_human_review")
 
     def test_auditor_can_approve_with_digest_and_reason(self):
         self.client.force_authenticate(self.auditor)
