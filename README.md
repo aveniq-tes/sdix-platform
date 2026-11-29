@@ -54,3 +54,8 @@ Readiness API: POST /api/v1/datasets/{dataset_id}/versions/{version_id}/readines
 Policy check: POST /api/v1/datasets/{dataset_id}/policy-checks/. Administrator policy simulation: POST /api/v1/datasets/{dataset_id}/policy-simulations/ with subject_user, action, purpose, and optional dataset_version. Simulation is audit-logged but does not create a PolicyDecision or grant access. Only owners/admins can simulate; API keys require policy.simulate.
 
 Developer API keys are issued through POST /api/v1/organizations/{organization_id}/api-keys/ and returned once. Use Authorization: Bearer <token>. SQLite is development-only. PostgreSQL is required before production. Never commit secrets, local databases, private datasets, or uploaded content.
+
+
+## Production deployment security
+
+Review [`docs/deployment/production-security.md`](docs/deployment/production-security.md) and configure the environment using [`.env.production.example`](.env.production.example) before deploying. Production requires explicit host/origin configuration, HTTPS proxy validation, PostgreSQL, shared Redis, private persistent uploads, and a private scanner service. Run `python backend/manage.py check --deploy` as part of release validation.
