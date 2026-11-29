@@ -194,7 +194,7 @@ class ExecutionQueueControlPlaneTests(ResearchExecutionPlanningTests):
         self.assertEqual(attempt.snapshot_sha256, self.snapshot.manifest_sha256)
         self.assertEqual(attempt.environment_sha256, execution.environment.profile_sha256)
         self.assertEqual(response.data["dispatch_status"], "not_dispatched")
-        self.assertEqual(ExecutionEvent.objects.filter(execution=execution, event_type="execution.queued").count(), 1
+        self.assertEqual(ExecutionEvent.objects.filter(execution=execution, event_type="execution.queued").count(), 1)
 
     def test_queueing_twice_is_rejected_and_does_not_create_duplicate_attempts(self):
         from .models import ExecutionAttempt
