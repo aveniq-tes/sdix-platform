@@ -61,6 +61,7 @@ class ResearchProjectAPITests(TestCase):
         )
         self.assertEqual(listing.status_code, 200)
         self.assertEqual(listing.data["count"], 1)
+        self.assertEqual(listing.data["results"][0]["dataset_count"], 0)
 
     def test_project_can_pin_an_exact_dataset_version(self):
         project = ResearchProject.objects.create(
@@ -78,6 +79,22 @@ class ResearchProjectAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["version_number"], 1)
+        self.assertEqual(ProjectDataset.objects.filter(project=project).count(), 1)
+
+    def test_duplicate_dataset_version_link_returns_validation_error(self):
+        project = ResearchProject.objects.create(
+            organization=self.organization,
+            title="Water quality study",
+            created_by=self.owner,
+        )
+        url = f"/api/v1/projects/{project.pk}/datasets/"
+        payload = {"dataset_version_id": str(self.version.pk)}
+
+        first = self.client.post(url, payload, format="json")
+        duplicate = self.client.post(url, payload, format="json")
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(duplicate.status_code, 400)
         self.assertEqual(ProjectDataset.objects.filter(project=project).count(), 1)
 
     def test_project_cannot_reference_another_organisations_dataset(self):
