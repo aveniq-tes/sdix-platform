@@ -104,9 +104,17 @@ class PersistedReviewTests(ArtifactFixtureMixin, TestCase):
                           artifact_bindings={"other.csv": other_artifact})
 
     def test_missing_artifact_binding_cannot_enter_review_queue(self):
+        unbound_manifest = build_manifest([
+            dict(self.manifest["files"][0], path="unbound.csv")
+        ])
+        unbound_report = {
+            "status": "eligible_for_human_review",
+            "approval_allowed": True,
+            "manifest_sha256": unbound_manifest["manifest_sha256"],
+        }
         review = create_review(
             organization=self.org, actor=self.owner, quarantine_reference="unbound",
-            manifest=self.manifest, report=self.report,
+            manifest=unbound_manifest, report=unbound_report,
         )
         self.assertEqual(review.status, ArtifactReview.Status.BLOCKED)
         with self.assertRaises(ValidationError):
