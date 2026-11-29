@@ -93,7 +93,7 @@ def _publish_scan_event(event_id, artifact_id):
         event = (
             ArtifactScanOutboxEvent.objects.select_for_update()
             .select_related("artifact__dataset_version__dataset")
-            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
+            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.DISPATCHING)
             .first()
         )
         if event is None:
