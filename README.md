@@ -91,9 +91,10 @@ After migrations, provision each CMS staff account from a trusted operator termi
 ```bash
 python backend/manage.py migrate
 python backend/manage.py setup_cms_totp --username <staff-username>
+python backend/manage.py confirm_cms_totp --username <staff-username> --token <six-digit-code>
 ```
 
-The command prints a one-time authenticator provisioning URI for that staff member.
+The setup command prints a one-time authenticator provisioning URI for that staff member. The confirmation command requires a valid current six-digit code before the device is marked active.
 Treat it as a credential: do not paste it into tickets, source control, chat, or
 shared logs. The user must add it to an authenticator app before using the CMS.
 Accounts without a confirmed TOTP device cannot enter the CMS. Device replacement
