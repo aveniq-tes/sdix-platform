@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
-from django.core.files.base import ContentFile
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -163,7 +162,7 @@ class ApprovedArtifactDownloadTests(ArtifactFixtureMixin, TestCase):
 
         response = self.client.get(self.url)
 
-        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(
             AuditEvent.objects.filter(
                 organization=self.organization,
