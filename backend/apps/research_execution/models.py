@@ -214,6 +214,4 @@ class ResearchExecution(models.Model):
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-from .attempt_models import ExecutionAttempt, ExecutionEvent  # noqa: E402
-
-from .attempt_models import ExecutionAttempt, ExecutionEvent, ExecutorCredential
+from .attempt_models import ExecutionAttempt, ExecutionEvent, ExecutorCredential  # noqa: E402
