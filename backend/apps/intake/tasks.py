@@ -17,13 +17,78 @@ OUTBOX_MAX_DELAY_SECONDS = 15 * 60
 
 @shared_task(name="sdix.intake.scan_artifact", acks_late=True)
 def scan_quarantine_artifact_task(artifact_id):
-    """Scan one quarantined artifact; the state lock makes delivery idempotent."""
+    """Scan one quarantined artifact; state locking makes delivery idempotent."""
     return process_artifact(artifact_id)
+
+
+def _record_dispatch_failure(event_id, exc):
+    """Persist retry state after a broker failure, outside the publish transaction."""
+    with transaction.atomic():
+        event = (
+            ArtifactScanOutboxEvent.objects.select_for_update()
+            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
+            .first()
+        )
+        if event is None:
+            return "ignored"
+
+        event.attempts += 1
+        event.last_error = (
+            str(exc)[:240]
+            if isinstance(exc, (ValueError, KeyError))
+            else "broker_dispatch_failed"
+        )
+        if event.attempts >= OUTBOX_MAX_ATTEMPTS:
+            event.status = ArtifactScanOutboxEvent.Status.DEAD
+            outcome = "dead"
+        else:
+            delay = min(
+                OUTBOX_BASE_DELAY_SECONDS * (2 ** (event.attempts - 1)),
+                OUTBOX_MAX_DELAY_SECONDS,
+            )
+            event.next_attempt_at = timezone.now() + timedelta(seconds=delay)
+            outcome = "retried"
+        event.save(update_fields=[
+            "attempts", "last_error", "status", "next_attempt_at"
+        ])
+        return outcome
+
+
+def _publish_scan_event(event_id, artifact_id):
+    """Publish only after the outbox-selection transaction has committed.
+
+    A crash after broker acceptance but before marking the event published can
+    cause duplicate delivery. The artifact's row lock and scan token make that
+    delivery safe; losing a task because its artifact transaction was uncommitted
+    is not safe.
+    """
+    try:
+        scan_quarantine_artifact_task.apply_async(
+            args=[str(artifact_id)],
+            queue="scanning",
+            task_id=f"artifact-scan-outbox-{event_id}",
+        )
+    except Exception as exc:
+        return _record_dispatch_failure(event_id, exc)
+
+    with transaction.atomic():
+        event = (
+            ArtifactScanOutboxEvent.objects.select_for_update()
+            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
+            .first()
+        )
+        if event is None:
+            return "ignored"
+        event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
+        event.published_at = timezone.now()
+        event.last_error = ""
+        event.save(update_fields=["status", "published_at", "last_error"])
+    return "published"
 
 
 @shared_task(name="sdix.intake.dispatch_scan_outbox")
 def dispatch_quarantine_scan_outbox_task(batch_size=100):
-    """Publish durable malware-scan requests with bounded broker retry."""
+    """Schedule due scan events for publication after their DB locks are released."""
     now = timezone.now()
     event_ids = list(
         ArtifactScanOutboxEvent.objects.filter(
@@ -31,7 +96,7 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
             next_attempt_at__lte=now,
         ).order_by("created_at").values_list("id", flat=True)[:batch_size]
     )
-    published = retried = dead = 0
+    scheduled = 0
 
     for event_id in event_ids:
         with transaction.atomic():
@@ -42,44 +107,20 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
                     status=ArtifactScanOutboxEvent.Status.PENDING,
                     next_attempt_at__lte=timezone.now(),
                 )
-                .select_related("artifact")
+                .values("id", "artifact_id")
                 .first()
             )
             if event is None:
                 continue
-            try:
-                scan_quarantine_artifact_task.apply_async(
-                    args=[str(event.artifact_id)],
-                    queue="scanning",
-                    task_id=f"artifact-scan-outbox-{event.pk}",
-                )
-            except Exception as exc:
-                event.attempts += 1
-                event.last_error = (
-                    str(exc)[:240]
-                    if isinstance(exc, (ValueError, KeyError))
-                    else "broker_dispatch_failed"
-                )
-                if event.attempts >= OUTBOX_MAX_ATTEMPTS:
-                    event.status = ArtifactScanOutboxEvent.Status.DEAD
-                    dead += 1
-                else:
-                    delay = min(
-                        OUTBOX_BASE_DELAY_SECONDS * (2 ** (event.attempts - 1)),
-                        OUTBOX_MAX_DELAY_SECONDS,
-                    )
-                    event.next_attempt_at = timezone.now() + timedelta(seconds=delay)
-                    retried += 1
-                event.save(update_fields=[
-                    "attempts", "last_error", "status", "next_attempt_at"
-                ])
-            else:
-                event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
-                event.published_at = timezone.now()
-                event.last_error = ""
-                event.save(update_fields=["status", "published_at", "last_error"])
-                published += 1
-    return {"published": published, "retried": retried, "dead": dead}
+
+            transaction.on_commit(
+                lambda event_id=event["id"], artifact_id=event["artifact_id"]:
+                    _publish_scan_event(event_id, artifact_id)
+            )
+            scheduled += 1
+
+    # Actual publish/retry outcomes are persisted by the on-commit callbacks.
+    return {"scheduled": scheduled}
 
 
 @shared_task(name="sdix.intake.recover_stale_scans")
