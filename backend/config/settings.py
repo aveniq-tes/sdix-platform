@@ -68,12 +68,14 @@ SECURE_HSTS_PRELOAD = os.getenv(
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "apps.adminpanel.apps.SDIXAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django_otp",
+    "django_otp.plugins.otp_totp",
     "rest_framework",
     "apps.organizations",
     "apps.datasets",
@@ -98,6 +100,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django_otp.middleware.OTPMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -132,7 +135,7 @@ if DATABASE_URL:
             DATABASE_URL,
             conn_max_age=60,
             conn_health_checks=True,
-            ssl_require=True,
+            ssl_require=os.getenv("SDIX_DATABASE_SSL_REQUIRE", "true").strip().lower() in {"1", "true", "yes"},
         )
     }
 else:
@@ -275,3 +278,8 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 60.0,
     },
 }
+
+# The CMS URL is configurable and must be set to a long random path in production.
+SDIX_CMS_PATH = os.getenv("SDIX_CMS_PATH", "secure-console/").strip("/") + "/"
+OTP_TOTP_ISSUER = "SDIX Research Platform"
+OTP_ADMIN_HIDE_SENSITIVE_DATA = True
