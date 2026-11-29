@@ -135,7 +135,8 @@ def stage_dataset(
                     os.chmod(directory, 0o700)
                 except OSError:
                     pass
-            remaining_budget = max_total_bytes - total\n            size, digest = _copy_hash(source, target, min(max_file_bytes, remaining_budget))
+            remaining_budget = max_total_bytes - total
+            size, digest = _copy_hash(source, target, min(max_file_bytes, remaining_budget))
             total += size
             if total > max_total_bytes:
                 raise StagingError("Dataset exceeds configured total size limit.")
