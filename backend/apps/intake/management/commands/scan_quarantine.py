@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from apps.audit.services import record_event
-from apps.intake.models import Artifact
+from apps.intake.models import Artifact, ArtifactScanOutboxEvent
 from apps.intake.scanner import ClamAVScanner,ScannerUnavailable
 
 def process_artifact(artifact_id,scanner=None):
@@ -55,6 +55,12 @@ def recover_stale_scans(stale_minutes=15):
             artifact.scan_details={'error_type':'stale_worker_recovery'}
             artifact.save(update_fields=['state','scan_details','updated_at'])
             record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
+            ArtifactScanOutboxEvent.objects.filter(artifact=artifact).update(
+                status=ArtifactScanOutboxEvent.Status.PENDING,
+                next_attempt_at=timezone.now(),
+                published_at=None,
+                last_error='stale_scan_recovered',
+            )
             recovered+=1
     return recovered
 
