@@ -245,6 +245,7 @@ CELERY_TASK_ROUTES = {
     "sdix.inspection.execute": {"queue": "inspections"},
     "sdix.worker.healthcheck": {"queue": "inspections"},
     "sdix.inspection.recover_stale": {"queue": "inspections"},
+    "sdix.inspection.dispatch_outbox": {"queue": "inspections"},
 }
 
 # Recheck abandoned running inspections once per minute. The recovery task
@@ -253,5 +254,9 @@ CELERY_BEAT_SCHEDULE = {
     "recover-stale-inspections-every-minute": {
         "task": "sdix.inspection.recover_stale",
         "schedule": 60.0,
+    },
+    "dispatch-inspection-outbox-every-15-seconds": {
+        "task": "sdix.inspection.dispatch_outbox",
+        "schedule": 15.0,
     },
 }
