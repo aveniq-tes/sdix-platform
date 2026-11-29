@@ -67,7 +67,7 @@ class PersistedReviewTests(TestCase):
     def test_decision_one_way_and_audited(self):
         review, event = decide_review(
             review_id=self.review.pk, actor=self.auditor, decision="approve",
-            reason="Reviewed.", manifest_sha256="a" * 64,
+            reason="Reviewed.", manifest_sha256=self.manifest["manifest_sha256"],
         )
         self.assertEqual(review.status, "approved")
         self.assertEqual(event.to_status, "approved")
@@ -76,7 +76,7 @@ class PersistedReviewTests(TestCase):
         with self.assertRaises(ValidationError):
             decide_review(
                 review_id=review.pk, actor=self.auditor, decision="reject",
-                reason="flip", manifest_sha256="a" * 64,
+                reason="flip", manifest_sha256=self.manifest["manifest_sha256"],
             )
 
     def test_blocked_report_cannot_approve(self):
@@ -85,12 +85,12 @@ class PersistedReviewTests(TestCase):
             manifest=build_manifest([
                 {"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}
             ]),
-            report={"status": "blocked_scan", "approval_allowed": False},
+            report={"status": "blocked_scan", "approval_allowed": False, "manifest_sha256": build_manifest([{"path": "blocked.csv", "extension": ".csv", "size_bytes": 1, "sha256": "e" * 64}])["manifest_sha256"]},
         )
         with self.assertRaises(ValidationError):
             decide_review(
                 review_id=blocked.pk, actor=self.auditor, decision="approve",
-                reason="override", manifest_sha256="d" * 64,
+                reason="override", manifest_sha256=blocked.manifest_sha256,
             )
 
     def test_manifest_rejects_traversal_and_duplicate_paths(self):
