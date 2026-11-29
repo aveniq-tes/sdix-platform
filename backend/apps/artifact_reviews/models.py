@@ -1,0 +1,49 @@
+import uuid
+from django.core.exceptions import ValidationError
+from django.db import models
+class ArtifactReview(models.Model):
+    class Status(models.TextChoices):
+        BLOCKED="blocked","Blocked"
+        REVIEW_PENDING="review_pending","Review pending"
+        APPROVED="approved","Approved"
+        REJECTED="rejected","Rejected"
+    id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
+    organization=models.ForeignKey("organizations.Organization",on_delete=models.PROTECT,related_name="artifact_reviews")
+    created_by=models.ForeignKey("auth.User",on_delete=models.PROTECT,related_name="artifact_reviews_created")
+    quarantine_reference=models.CharField(max_length=500)
+    manifest_sha256=models.CharField(max_length=64,db_index=True)
+    manifest_snapshot=models.JSONField()
+    inspection_report=models.JSONField(default=dict)
+    status=models.CharField(max_length=20,choices=Status.choices,default=Status.BLOCKED,db_index=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+    class Meta:
+        ordering=["-created_at"]
+        constraints=[models.UniqueConstraint(fields=["organization","manifest_sha256"],name="artifact_review_org_manifest_unique")]
+        indexes=[models.Index(fields=["organization","status","created_at"],name="artrev_org_status_created_idx")]
+    def clean(self):
+        if len(self.manifest_sha256)!=64 or any(c not in "0123456789abcdef" for c in self.manifest_sha256.lower()): raise ValidationError({"manifest_sha256":"Expected SHA-256 digest."})
+        if not isinstance(self.manifest_snapshot,dict) or not isinstance(self.inspection_report,dict): raise ValidationError("Manifest and report must be JSON objects.")
+        if self.status==self.Status.APPROVED and self.inspection_report.get("approval_allowed") is not True: raise ValidationError("Approval requires passing gate report.")
+    def save(self,*args,**kwargs):
+        if not self._state.adding: raise ValidationError("Review records are immutable; use the review service.")
+        self.full_clean(); super().save(*args,**kwargs)
+    def delete(self,*args,**kwargs): raise ValidationError("Artifact review records cannot be deleted.")
+class ArtifactReviewEvent(models.Model):
+    id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
+    review=models.ForeignKey(ArtifactReview,on_delete=models.PROTECT,related_name="events")
+    actor=models.ForeignKey("auth.User",on_delete=models.PROTECT,related_name="artifact_review_events")
+    event_type=models.CharField(max_length=40)
+    from_status=models.CharField(max_length=20,blank=True)
+    to_status=models.CharField(max_length=20)
+    reason=models.TextField()
+    manifest_sha256=models.CharField(max_length=64)
+    metadata=models.JSONField(default=dict,blank=True)
+    created_at=models.DateTimeField(auto_now_add=True,db_index=True)
+    class Meta:
+        ordering=["created_at"]
+        indexes=[models.Index(fields=["review","created_at"],name="artrev_event_review_created_idx")]
+    def save(self,*args,**kwargs):
+        if not self._state.adding: raise ValidationError("Review events are append-only.")
+        super().save(*args,**kwargs)
+    def delete(self,*args,**kwargs): raise ValidationError("Review events cannot be deleted.")
