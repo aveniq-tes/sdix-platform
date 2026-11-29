@@ -40,7 +40,7 @@ class ResearchProject(models.Model):
         indexes = [
             models.Index(
                 fields=["organization", "status", "updated_at"],
-                name="projects_org_status_updated_idx",
+                name="proj_org_status_updated_idx",
             ),
         ]
 
