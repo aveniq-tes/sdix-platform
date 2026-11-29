@@ -25,7 +25,10 @@ class PersistedReviewTests(TestCase):
  def test_blocked_report_cannot_approve(self):
   blocked=create_review(organization=self.org,actor=self.owner,quarantine_reference="blocked",manifest={"manifest_sha256":"d"*64,"files":[{"path":"blocked.csv","extension":".csv","size_bytes":1,"sha256":"e"*64}],"file_count":1,"total_size_bytes":1},report={"status":"blocked_scan","approval_allowed":False,"manifest_sha256":"d"*64})
   with self.assertRaises(ValidationError): decide_review(review_id=blocked.pk,actor=self.auditor,decision="approve",reason="override",manifest_sha256="d"*64)
- def test_manifest_rejects_traversal_and_duplicate_paths(self):\n  bad={"manifest_sha256":"f"*64,"files":[{"path":"../secret.csv","extension":".csv","size_bytes":1,"sha256":"e"*64}]}\n  with self.assertRaises(ValidationError): create_review(organization=self.org,actor=self.owner,quarantine_reference="bad-path",manifest=bad,report={"manifest_sha256":"f"*64,"status":"blocked","approval_allowed":False})\n def test_records_and_events_are_immutable(self):
+ def test_manifest_rejects_traversal_and_duplicate_paths(self):
+  bad={"manifest_sha256":"f"*64,"files":[{"path":"../secret.csv","extension":".csv","size_bytes":1,"sha256":"e"*64}]}
+  with self.assertRaises(ValidationError):
+   create_review(organization=self.org,actor=self.owner,quarantine_reference="bad-path",manifest=bad,report={"manifest_sha256":"f"*64,"status":"blocked","approval_allowed":False})\n def test_records_and_events_are_immutable(self):
   with self.assertRaises(ValidationError): self.review.save()
   event=self.review.events.first()
   with self.assertRaises(ValidationError): event.save()
