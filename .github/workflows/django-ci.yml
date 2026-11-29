@@ -2,9 +2,9 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery]
+    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation]
   pull_request:
-    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery]
+    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation]
 
 jobs:
   checks:
@@ -34,3 +34,6 @@ jobs:
             echo '::error::Django reported no executed tests.'
             exit 1
           fi
+
+      - name: Executor host preflight unit tests
+        run: python -m unittest discover -s backend/executor_runtime -p 'test_*.py' -v
