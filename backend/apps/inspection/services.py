@@ -9,12 +9,21 @@ INSPECTOR_NAME='structured-data-inspector'
 INSPECTOR_VERSION='0.1.0'
 logger=logging.getLogger(__name__)
 
+
 def execute_inspection(run):
-    run.state=InspectionRun.State.RUNNING
-    run.started_at=timezone.now()
-    run.inspector_name=INSPECTOR_NAME
-    run.inspector_version=INSPECTOR_VERSION
-    run.save(update_fields=['state','started_at','inspector_name','inspector_version'])
+    # Claim the run atomically so two deliveries cannot both start the same
+    # queued inspection. Inspection itself happens outside the lock.
+    with transaction.atomic():
+        locked_run = InspectionRun.objects.select_for_update().get(pk=run.pk)
+        if locked_run.state != InspectionRun.State.QUEUED:
+            return locked_run
+        locked_run.state=InspectionRun.State.RUNNING
+        locked_run.started_at=timezone.now()
+        locked_run.inspector_name=INSPECTOR_NAME
+        locked_run.inspector_version=INSPECTOR_VERSION
+        locked_run.save(update_fields=['state','started_at','inspector_name','inspector_version'])
+        run = locked_run
+
     try:
         summary,raw_findings=inspect_artifact(run.artifact)
         with transaction.atomic():
