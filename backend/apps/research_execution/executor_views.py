@@ -19,7 +19,7 @@ class ExecutorClaimView(APIView):
             return Response({"detail": "lease_seconds must be an integer."}, status=400)
         claimed = claim_next_attempt(request.user, lease_seconds=lease_seconds)
         if claimed is None:
-            return Response({"status": "no_work"}, status=status.HTTP_204_NO_CONTENT)
+            return Response(status=status.HTTP_204_NO_CONTENT)
         return Response(claimed, status=status.HTTP_200_OK)
 
 
