@@ -1,7 +1,7 @@
 import secrets
 from datetime import timedelta
 
-from django.db import transaction
+from django.db import transaction, connection
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -30,9 +30,9 @@ def claim_next_attempt(credential, lease_seconds=120):
         raise ValidationError({"lease_seconds": f"Must be between {MIN_LEASE_SECONDS} and {MAX_LEASE_SECONDS}."})
     now = timezone.now()
     candidates = ExecutionAttempt.objects.filter(state=ExecutionAttempt.State.QUEUED, execution__state=ResearchExecution.State.QUEUED).order_by("created_at", "id")
-    try:
+    if connection.features.has_select_for_update_skip_locked:
         attempt = candidates.select_for_update(skip_locked=True).first()
-    except TypeError:
+    else:
         attempt = candidates.select_for_update().first()
     if attempt is None:
         return None
