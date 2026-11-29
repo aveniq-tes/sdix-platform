@@ -215,3 +215,5 @@ class ResearchExecution(models.Model):
 
 
 from .attempt_models import ExecutionAttempt, ExecutionEvent  # noqa: E402
+
+from .attempt_models import ExecutionAttempt, ExecutionEvent, ExecutorCredential
