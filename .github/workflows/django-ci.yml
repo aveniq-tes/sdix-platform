@@ -40,3 +40,9 @@ jobs:
 
       - name: Sandbox isolation probe unit tests
         run: python -m unittest discover -s backend/executor_runtime -p 'test_isolation_probe.py' -v
+
+      - name: Verify artifact scan retry concurrency on PostgreSQL
+        env:
+          DATABASE_URL: postgres://sdix:sdix-ci-password@127.0.0.1:5432/sdix
+          SDIX_DATABASE_SSL_REQUIRE: 'false'
+        run: python backend/manage.py test apps.intake.test_postgres_scan_concurrency -v 2
