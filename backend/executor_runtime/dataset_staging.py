@@ -21,10 +21,11 @@ class StagingError(ValueError):
 
 
 def _safe_relative_path(value: str) -> PurePosixPath:
-    if not isinstance(value, str) or not value or "\\" in value:
+    if not isinstance(value, str) or not value or "\\" in value or "\\x00" in value:
         raise StagingError("Paths must be non-empty relative POSIX paths.")
+    raw_parts = value.split("/")
     path = PurePosixPath(value)
-    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+    if path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise StagingError(f"Unsafe relative path: {value!r}")
     if path.parts and ":" in path.parts[0]:
         raise StagingError("Drive-qualified paths are not allowed.")
