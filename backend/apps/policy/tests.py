@@ -96,6 +96,62 @@ class PolicyEngineAPITests(TestCase):
         self.assertEqual(response.data["reason_code"], "matching_active_grant_required")
         self.assertTrue(response.data["explanation"])
 
+    def test_grant_evidence_must_match_dataset_and_version_scope(self):
+        other_dataset = Dataset.objects.create(
+            organization=self.org,
+            name="Different dataset",
+            created_by=self.owner,
+        )
+        other_evidence = EvidenceItem.objects.create(
+            organization=self.org,
+            dataset=other_dataset,
+            kind="agreement_reference",
+            title="Wrong dataset evidence",
+            created_by=self.owner,
+        )
+        version_evidence = EvidenceItem.objects.create(
+            organization=self.org,
+            dataset=self.dataset,
+            dataset_version=self.version,
+            kind="agreement_reference",
+            title="Version-specific evidence",
+            created_by=self.owner,
+        )
+        base = {
+            "dataset": str(self.dataset.pk),
+            "subject_organization": str(self.external_org.pk),
+            "action": "model.train",
+            "purpose": "model_training",
+            "basis": "Documented authorization",
+        }
+
+        wrong_dataset = self.client.post(
+            f"/api/v1/organizations/{self.org.pk}/grants/",
+            {**base, "evidence_item": str(other_evidence.pk)},
+            format="json",
+        )
+        self.assertEqual(wrong_dataset.status_code, 400)
+        self.assertIn("evidence_item", wrong_dataset.data)
+
+        version_mismatch = self.client.post(
+            f"/api/v1/organizations/{self.org.pk}/grants/",
+            {**base, "evidence_item": str(version_evidence.pk)},
+            format="json",
+        )
+        self.assertEqual(version_mismatch.status_code, 400)
+        self.assertIn("evidence_item", version_mismatch.data)
+
+        exact_scope = self.client.post(
+            f"/api/v1/organizations/{self.org.pk}/grants/",
+            {
+                **base,
+                "dataset_version": str(self.version.pk),
+                "evidence_item": str(version_evidence.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(exact_scope.status_code, 201)
+
     def test_active_grant_allows_exact_action_and_purpose(self):
         grant_id = self.create_grant()
         self.approve(grant_id)
