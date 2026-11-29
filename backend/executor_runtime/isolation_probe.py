@@ -54,7 +54,7 @@ def build_command(image: str) -> list[str]:
         "--security-opt=no-new-privileges", "--pids-limit=32",
         "--memory=128m", "--cpus=0.5",
         "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m",
-        image, "python", "-c", WORKLOAD,
+        "--entrypoint=python", image, "-c", WORKLOAD,
     ]
 
 
