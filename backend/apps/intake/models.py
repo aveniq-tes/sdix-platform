@@ -32,6 +32,8 @@ class Artifact(models.Model):
         indexes = [models.Index(fields=['state', 'created_at'], name='intake_state_created_idx')]
 
     def save(self, *args, **kwargs):
+        if self._state.adding and self.state != self.State.QUARANTINED:
+            raise ValidationError('New artifacts must enter private quarantine first.')
         previous_state = None
         if not self._state.adding:
             previous_state = type(self).objects.filter(pk=self.pk).values_list('state', flat=True).first()
@@ -46,6 +48,12 @@ class Artifact(models.Model):
             }
             if self.state not in transitions.get(previous_state, set()):
                 raise ValidationError('Invalid artifact state transition.')
+            if self.state == self.State.CLEAN and (
+                not self.scanner_name.strip() or not self.scanner_version.strip()
+                or not isinstance(self.scan_details, dict)
+                or self.scan_details.get('result') != 'clean'
+            ):
+                raise ValidationError('Scanner clearance requires a recorded clean scanner result.')
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
