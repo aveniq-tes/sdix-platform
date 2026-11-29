@@ -66,6 +66,13 @@ class ExecutionLifecycleTests(ExecutorClaimLeaseProtocolTests):
         self.assertEqual(execution.state, ResearchExecution.State.CANCELLING)
         attempt = ExecutionAttempt.objects.get(pk=attempt_id)
         self.assertEqual(attempt.state, ExecutionAttempt.State.CLAIMED)
+        heartbeat = client.post(
+            f"/api/v1/executor/attempts/{attempt_id}/heartbeat/",
+            {"lease_token": token}, format="json", **self.executor_headers,
+        )
+        self.assertEqual(heartbeat.status_code, 200)
+        self.assertTrue(heartbeat.data["cancel_requested"])
+        self.assertEqual(heartbeat.data["execution_state"], ResearchExecution.State.CANCELLING)
         ack = client.post(f"/api/v1/executor/attempts/{attempt_id}/cancel-ack/", {"lease_token": token}, format="json", **self.executor_headers)
         self.assertEqual(ack.status_code, 200)
         execution.refresh_from_db()
