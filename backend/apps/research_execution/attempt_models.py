@@ -68,6 +68,10 @@ class ExecutionAttempt(models.Model):
         }
         if old.state != self.state and self.state not in transitions.get(old.state, set()):
             raise ValidationError("Invalid execution attempt state transition.")
+        if old.lease_token_sha256 and self.lease_token_sha256 != old.lease_token_sha256:
+            raise ValidationError("Lease tokens cannot be replaced after issuance.")
+        if old.executor_identity and self.executor_identity != old.executor_identity:
+            raise ValidationError("An attempt cannot be reassigned after it has been claimed.")
         if old.state in {self.State.SUCCEEDED, self.State.FAILED, self.State.CANCELLED, self.State.LEASE_EXPIRED}:
             raise ValidationError("Terminal execution attempts cannot be modified.")
         super().save(*args, **kwargs)
@@ -108,3 +112,67 @@ class ExecutionEvent(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Execution events are retained.")
+
+
+class ExecutorCredential(models.Model):
+    """A machine credential. Only its SHA-256 digest is stored; plaintext is issued once."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120)
+    prefix = models.CharField(max_length=24, unique=True)
+    secret_sha256 = models.CharField(max_length=64, unique=True)
+    enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @staticmethod
+    def hash_secret(secret):
+        return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+    @property
+    def is_valid(self):
+        return self.enabled and self.revoked_at is None
+
+    @property
+    def is_authenticated(self):
+        """DRF treats a validated executor credential as an authenticated machine principal."""
+        return self.is_valid
+
+    @property
+    def is_anonymous(self):
+        return not self.is_authenticated
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            old = type(self).objects.filter(pk=self.pk).first()
+            if old is None:
+                raise ValidationError("Executor credential does not exist.")
+            immutable = ["name", "prefix", "secret_sha256", "created_at"]
+            if any(getattr(old, field) != getattr(self, field) for field in immutable):
+                raise ValidationError("Executor credentials are immutable; issue a replacement.")
+            if old.revoked_at and self.revoked_at != old.revoked_at:
+                raise ValidationError("Credential revocation is permanent.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Executor credentials are retained; revoke them instead.")
+
+    def __str__(self):
+        return f"{self.name} ({self.prefix})"
+
+
+def issue_executor_credential(name):
+    """Return (credential record, plaintext token). Plaintext must never be stored or logged."""
+    import secrets
+    prefix = secrets.token_hex(8)
+    secret = secrets.token_urlsafe(32)
+    token = f"sdix-exec-{prefix}.{secret}"
+    credential = ExecutorCredential.objects.create(
+        name=name,
+        prefix=prefix,
+        secret_sha256=ExecutorCredential.hash_secret(token),
+    )
+    return credential, token
