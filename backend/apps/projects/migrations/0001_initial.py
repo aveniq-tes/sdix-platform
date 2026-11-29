@@ -45,7 +45,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="researchproject",
-            index=models.Index(fields=["organization", "status", "updated_at"], name="projects_org_status_updated_idx"),
+            index=models.Index(fields=["organization", "status", "updated_at"], name="proj_org_status_updated_idx"),
         ),
         migrations.AddIndex(
             model_name="projectdataset",
