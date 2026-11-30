@@ -40,6 +40,7 @@ class PrivatePromotionCopyTests(SimpleTestCase):
         )
         self.review_file = SimpleNamespace(
             relative_path="nested/source.csv",
+            extension=".csv",
             size_bytes=len(self.data),
             sha256=self.digest,
             artifact=self.artifact,
