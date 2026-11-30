@@ -164,6 +164,15 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 _private_upload_root = os.getenv("SDIX_PRIVATE_UPLOAD_ROOT", "").strip()
 SDIX_PRIVATE_UPLOAD_ROOT = Path(_private_upload_root) if _private_upload_root else REPOSITORY_ROOT / "private_uploads"
+_private_promotion_root = os.getenv("SDIX_PRIVATE_PROMOTION_ROOT", "").strip()
+SDIX_PRIVATE_PROMOTION_ROOT = (
+    Path(_private_promotion_root)
+    if _private_promotion_root
+    else REPOSITORY_ROOT / "private_promotions"
+)
+SDIX_PROMOTION_MAX_TOTAL_BYTES = int(
+    os.getenv("SDIX_PROMOTION_MAX_TOTAL_BYTES", str(1024 * 1024 * 1024))
+)
 SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
 DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
