@@ -130,13 +130,23 @@ ASGI_APPLICATION = "config.asgi.application"
 # for lightweight local development and bootstrap/testing.
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
+def database_ssl_required(*, debug_mode, override):
+    """Permit SSL opt-out only for local/debug and isolated tests."""
+    if not debug_mode:
+        return True
+    return override.strip().lower() in {"1", "true", "yes"}
+
+
 if DATABASE_URL:
     DATABASES = {
         "default": dj_database_url.parse(
             DATABASE_URL,
             conn_max_age=60,
             conn_health_checks=True,
-            ssl_require=os.getenv("SDIX_DATABASE_SSL_REQUIRE", "true").strip().lower() in {"1", "true", "yes"},
+            ssl_require=database_ssl_required(
+                debug_mode=DEBUG,
+                override=os.getenv("SDIX_DATABASE_SSL_REQUIRE", "false"),
+            ),
         )
     }
 else:
