@@ -131,6 +131,10 @@ def copy_approved_review_to_private_staging(*, promotion, review_files, attempt_
     """
     if promotion.status not in {"requested", "copying"}:
         raise ValidationError("Promotion is not in a copyable state.")
+    if promotion.review.status != "approved":
+        raise ValidationError("Only approved reviews may be copied.")
+    if promotion.review.inspection_report.get("approval_allowed") is not True:
+        raise ValidationError("Review gate does not permit private promotion.")
     if promotion.manifest_sha256 != promotion.review.manifest_sha256:
         raise ValidationError("Promotion manifest digest is no longer bound to its review.")
     attempt_id = uuid.UUID(str(attempt_id))
@@ -159,7 +163,17 @@ def copy_approved_review_to_private_staging(*, promotion, review_files, attempt_
         if item["path"] in expected_by_path:
             raise ValidationError("Approved manifest contains duplicate paths.")
         expected_by_path[item["path"]] = item
+    expected_total = 0
+    for item in expected_files:
+        size = item.get("size_bytes")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+            raise ValidationError("Approved manifest file size is invalid.")
+        expected_total += size
+    if snapshot.get("file_count") != len(expected_files) or snapshot.get("total_size_bytes") != expected_total:
+        raise QuarantineIntegrityError("Approved manifest totals are inconsistent.")
     for record in files:
+        if record.review_id != promotion.review_id:
+            raise ValidationError("Promotion file is not bound to the selected review.")
         expected = expected_by_path.get(record.relative_path)
         if (
             expected is None
@@ -175,6 +189,8 @@ def copy_approved_review_to_private_staging(*, promotion, review_files, attempt_
 
     total_cap = int(getattr(settings, "SDIX_PROMOTION_MAX_TOTAL_BYTES", 1024 * 1024 * 1024))
     per_file_cap = int(settings.SDIX_MAX_UPLOAD_BYTES)
+    if expected_total > total_cap:
+        raise ValidationError("Promotion exceeds the configured total-size limit.")
     total_size = 0
     inventory = []
     root_fd, _root = _open_private_root()
@@ -184,6 +200,9 @@ def copy_approved_review_to_private_staging(*, promotion, review_files, attempt_
             artifact = record.artifact
             if artifact is None or artifact.state != "approved":
                 raise ValidationError("Promotion source is not approved.")
+            source_org_id = artifact.dataset_version.dataset.organization_id
+            if source_org_id != promotion.organization_id:
+                raise ValidationError("Promotion source belongs to another organization.")
             expected_size = int(record.size_bytes)
             expected_digest = str(record.sha256).lower()
             if (
