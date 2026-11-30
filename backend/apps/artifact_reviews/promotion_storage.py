@@ -29,6 +29,12 @@ def _safe_relative_path(value):
         raise ValidationError("Promotion path must be relative.")
     if any(part in {"", ".", ".."} for part in parts):
         raise ValidationError("Promotion path contains unsafe components.")
+    if any(
+        any(ord(character) < 32 or character == ":" for character in part)
+        or part.endswith((" ", "."))
+        for part in parts
+    ):
+        raise ValidationError("Promotion path contains non-portable characters.")
     if Path(parts[-1]).suffix.lower() not in _ALLOWED_EXTENSIONS:
         raise ValidationError("Promotion file extension is not allowed.")
     if any(len(part) > 255 for part in parts):
