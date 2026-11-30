@@ -42,8 +42,15 @@ def _open_private_root():
         raise ImproperlyConfigured("Promotion staging root cannot be a symlink.")
     root = configured.resolve()
     static_root = Path(settings.STATIC_ROOT).resolve()
-    if root == static_root or static_root in root.parents:
-        raise ImproperlyConfigured("Promotion staging must be outside STATIC_ROOT.")
+    upload_root = Path(settings.SDIX_PRIVATE_UPLOAD_ROOT).resolve()
+    media_root = Path(settings.MEDIA_ROOT).resolve()
+    if any(
+        root == protected or protected in root.parents or root in protected.parents
+        for protected in (static_root, upload_root, media_root)
+    ):
+        raise ImproperlyConfigured(
+            "Promotion staging must be separate from quarantine, media, and static storage."
+        )
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(root, 0o700)
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
