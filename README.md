@@ -73,3 +73,30 @@ Review [`docs/deployment/production-security.md`](docs/deployment/production-sec
 DRF applies default request limits to anonymous clients, authenticated users, and API keys (per-key bucket). Configure with `SDIX_THROTTLE_ANON_RATE`, `SDIX_THROTTLE_USER_RATE`, and `SDIX_THROTTLE_API_KEY_RATE` (defaults: 30/min, 120/min, and 240/min). Requests exceeding a limit return HTTP 429. Authenticated API-key traffic is limited both by its owning user and by the individual key.
 
 For production or multi-worker deployments, configure a shared Redis cache using `REDIS_URL`; without it, throttling uses process-local memory and limits are not shared across workers or instances. The current synchronous inspection endpoint remains a workload-risk area and should be moved to a managed queue before production-scale use.
+
+## Private CMS access
+
+The Django administration interface is not exposed at `/admin/`. It is mounted at
+the configurable `SDIX_CMS_PATH` and uses `django-otp`'s OTP-enforcing admin site.
+CMS authentication requires a staff account's password and a time-based one-time
+password from an authenticator application. A normal authenticated session is not
+sufficient to enter the CMS.
+
+For production, set `SDIX_CMS_PATH` to a long, randomly generated URL path and keep
+it in deployment secrets. The path is only a discovery deterrent; OTP verification,
+staff authorization, HTTPS, and rate limiting are the actual controls.
+
+After migrations, provision each CMS staff account from a trusted operator terminal:
+
+```bash
+python backend/manage.py migrate
+python backend/manage.py setup_cms_totp --username <staff-username>
+python backend/manage.py confirm_cms_totp --username <staff-username> --token <six-digit-code>
+```
+
+The setup command prints a one-time authenticator provisioning URI for that staff member. The confirmation command requires a valid current six-digit code before the device is marked active.
+Treat it as a credential: do not paste it into tickets, source control, chat, or
+shared logs. The user must add it to an authenticator app before using the CMS.
+Accounts without a confirmed TOTP device cannot enter the CMS. Device replacement
+must be handled as an audited operator recovery process; do not disable OTP as a
+temporary workaround.

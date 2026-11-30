@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import re
 
 import dj_database_url
 from dotenv import load_dotenv
@@ -68,12 +69,14 @@ SECURE_HSTS_PRELOAD = os.getenv(
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "apps.adminpanel.apps.SDIXAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django_otp",
+    "django_otp.plugins.otp_totp",
     "rest_framework",
     "apps.organizations",
     "apps.datasets",
@@ -98,6 +101,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django_otp.middleware.OTPMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -126,13 +130,23 @@ ASGI_APPLICATION = "config.asgi.application"
 # for lightweight local development and bootstrap/testing.
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
+def database_ssl_required(*, debug_mode, override):
+    """Permit SSL opt-out only for local/debug and isolated tests."""
+    if not debug_mode:
+        return True
+    return override.strip().lower() in {"1", "true", "yes"}
+
+
 if DATABASE_URL:
     DATABASES = {
         "default": dj_database_url.parse(
             DATABASE_URL,
             conn_max_age=60,
             conn_health_checks=True,
-            ssl_require=True,
+            ssl_require=database_ssl_required(
+                debug_mode=DEBUG,
+                override=os.getenv("SDIX_DATABASE_SSL_REQUIRE", "false"),
+            ),
         )
     }
 else:
@@ -275,3 +289,15 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 60.0,
     },
 }
+
+# The CMS URL is a discovery deterrent, not an authorization control. Production
+# must provide a high-entropy path; the admin site independently enforces staff
+# authorization and TOTP verification.
+_cms_path = os.getenv("SDIX_CMS_PATH", "").strip("/")
+if not DEBUG and not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", _cms_path):
+    raise RuntimeError(
+        "Production requires SDIX_CMS_PATH to be a 32-128 character random URL-safe path."
+    )
+SDIX_CMS_PATH = (_cms_path or "secure-console") + "/"
+OTP_TOTP_ISSUER = "SDIX Research Platform"
+OTP_ADMIN_HIDE_SENSITIVE_DATA = True
