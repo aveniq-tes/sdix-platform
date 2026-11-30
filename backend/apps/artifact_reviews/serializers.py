@@ -84,7 +84,7 @@ class ArtifactPromotionRequestSerializer(serializers.Serializer):
 
 
 class ArtifactPromotionSerializer(serializers.ModelSerializer):
-    review_id = serializers.UUIDField(source="review_id", read_only=True)
+    review_id = serializers.UUIDField(read_only=True)
     requested_by_username = serializers.CharField(source="requester.username", read_only=True)
 
     class Meta:
