@@ -220,3 +220,9 @@ class PrivatePromotionCopyTests(SimpleTestCase):
         self.artifact.dataset_version.dataset.organization_id = uuid.uuid4()
         with self.assertRaises(ValidationError):
             self.copy()
+
+
+    def test_shared_system_directory_cannot_be_private_root(self):
+        with override_settings(SDIX_PRIVATE_PROMOTION_ROOT="/tmp"):
+            with self.assertRaises(ImproperlyConfigured):
+                self.copy()
