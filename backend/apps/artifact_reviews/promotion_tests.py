@@ -109,19 +109,32 @@ class ArtifactPromotionRequestTests(TestCase):
             self.request(destination_id=foreign_project.pk)
 
     def test_unapproved_review_rejected(self):
-        self.review.status = ArtifactReview.Status.REJECTED
-        self.review.save(update_fields=["status"])
+        rejected = ArtifactReview.objects.create(
+            organization=self.organization, created_by=self.owner,
+            quarantine_reference="rejected-review",
+            manifest_sha256="d" * 64,
+            manifest_snapshot={"manifest_sha256": "d" * 64},
+            inspection_report={"approval_allowed": False},
+            status=ArtifactReview.Status.REJECTED,
+        )
         with self.assertRaises(ValidationError):
-            self.request()
+            self.request(review_id=rejected.pk, manifest_sha256=rejected.manifest_sha256)
 
     def test_manifest_digest_must_match(self):
         with self.assertRaises(ValidationError):
             self.request(manifest_sha256="c" * 64)
 
     def test_missing_file_binding_rejected(self):
-        self.review.files.all().delete()
+        unbound_review = ArtifactReview.objects.create(
+            organization=self.organization, created_by=self.owner,
+            quarantine_reference="approved-but-unbound",
+            manifest_sha256="e" * 64,
+            manifest_snapshot={"manifest_sha256": "e" * 64},
+            inspection_report={"approval_allowed": True},
+            status=ArtifactReview.Status.APPROVED,
+        )
         with self.assertRaises(ValidationError):
-            self.request()
+            self.request(review_id=unbound_review.pk, manifest_sha256=unbound_review.manifest_sha256)
 
     def test_artifact_binding_must_still_be_approved_and_match(self):
         self.artifact.state = Artifact.State.REJECTED
