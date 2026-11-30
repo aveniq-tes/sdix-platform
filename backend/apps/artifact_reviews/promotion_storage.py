@@ -135,6 +135,41 @@ def copy_approved_review_to_private_staging(*, promotion, review_files, attempt_
         raise ValidationError("Promotion manifest digest is no longer bound to its review.")
     attempt_id = uuid.UUID(str(attempt_id))
     files = list(review_files)
+    snapshot = promotion.review.manifest_snapshot
+    if not isinstance(snapshot, dict):
+        raise ValidationError("Approved review manifest snapshot is invalid.")
+    snapshot_digest = snapshot.get("manifest_sha256")
+    unsigned_snapshot = {key: value for key, value in snapshot.items() if key != "manifest_sha256"}
+    canonical_snapshot = json.dumps(
+        unsigned_snapshot, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    if not isinstance(snapshot_digest, str) or not hmac.compare_digest(
+        hashlib.sha256(canonical_snapshot).hexdigest(), snapshot_digest.lower()
+    ):
+        raise QuarantineIntegrityError("Persisted review manifest digest is invalid.")
+    if snapshot_digest.lower() != promotion.manifest_sha256.lower():
+        raise QuarantineIntegrityError("Promotion digest does not match manifest snapshot.")
+    expected_files = snapshot.get("files")
+    if not isinstance(expected_files, list) or not expected_files or len(expected_files) != len(files):
+        raise ValidationError("Promotion must copy every file in the approved manifest.")
+    expected_by_path = {}
+    for item in expected_files:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise ValidationError("Approved manifest file record is invalid.")
+        if item["path"] in expected_by_path:
+            raise ValidationError("Approved manifest contains duplicate paths.")
+        expected_by_path[item["path"]] = item
+    for record in files:
+        expected = expected_by_path.get(record.relative_path)
+        if (
+            expected is None
+            or expected.get("size_bytes") != record.size_bytes
+            or str(expected.get("sha256", "")).lower() != str(record.sha256).lower()
+            or expected.get("extension") != record.extension
+        ):
+            raise QuarantineIntegrityError("Promotion file binding differs from manifest.")
+    if set(expected_by_path) != {record.relative_path for record in files}:
+        raise ValidationError("Promotion file bindings do not cover the approved manifest.")
     if not files:
         raise ValidationError("Promotion has no approved files.")
 
