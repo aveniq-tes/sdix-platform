@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from django.test import TestCase
+from config.settings import database_ssl_required
 
 
 class HealthEndpointTests(TestCase):
@@ -137,3 +138,55 @@ class CMSAuthenticatorProvisioningTests(TestCase):
                 stdout=StringIO(),
             )
         self.assertFalse(TOTPDevice.objects.get(user=self.staff).confirmed)
+
+
+class DatabaseSSLConfigurationTests(TestCase):
+    def test_production_always_requires_database_tls(self):
+        for override in ("false", "0", "no", ""):
+            self.assertTrue(database_ssl_required(debug_mode=False, override=override))
+
+    def test_debug_mode_can_opt_out_for_local_or_test_database(self):
+        self.assertFalse(database_ssl_required(debug_mode=True, override="false"))
+        self.assertFalse(database_ssl_required(debug_mode=True, override="0"))
+
+    def test_debug_mode_can_still_require_tls(self):
+        self.assertTrue(database_ssl_required(debug_mode=True, override="true"))
+        self.assertTrue(database_ssl_required(debug_mode=True, override="1"))
+
+
+class CMSOTPLoginIntegrationTests(TestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            username="cms-otp-login",
+            password="Strong-cms-password-123",
+            is_staff=True,
+            is_active=True,
+        )
+        self.device = TOTPDevice.objects.create(
+            user=self.staff,
+            name="CMS test authenticator",
+            confirmed=True,
+        )
+        self.login_url = f"/{settings.SDIX_CMS_PATH}login/"
+        self.cms_url = f"/{settings.SDIX_CMS_PATH}"
+
+    def test_password_only_login_does_not_create_verified_admin_session(self):
+        response = self.client.post(self.login_url, {
+            "username": self.staff.username,
+            "password": "Strong-cms-password-123",
+        }, follow=True)
+        self.assertNotEqual(response.status_code, 500)
+        cms_response = self.client.get(self.cms_url)
+        self.assertNotEqual(cms_response.status_code, 200)
+
+    def test_valid_password_and_totp_admit_staff(self):
+        response = self.client.post(self.login_url, {
+            "username": self.staff.username,
+            "password": "Strong-cms-password-123",
+            "otp_token": str(totp(self.device.bin_key)),
+        }, follow=True)
+        self.assertNotEqual(response.status_code, 500)
+        cms_response = self.client.get(self.cms_url)
+        self.assertEqual(cms_response.status_code, 200)
+        self.assertTrue(cms_response.wsgi_request.user.is_authenticated)
+        self.assertTrue(cms_response.wsgi_request.user.is_verified())
