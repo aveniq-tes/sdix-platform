@@ -26,6 +26,14 @@ def _validate_destination(*, organization, destination_type, destination_id):
     if destination is None:
         # Do not reveal whether a destination exists in another tenant.
         raise ValidationError("Destination is unavailable.")
+
+    # Do not accept destinations that are already closed to research changes.
+    if destination_type == ArtifactPromotion.DestinationType.PROJECT:
+        allowed_states = {ResearchProject.Status.PLANNING, ResearchProject.Status.ACTIVE}
+    else:
+        allowed_states = {Dataset.Status.DRAFT, Dataset.Status.ACTIVE}
+    if destination.status not in allowed_states:
+        raise ValidationError("Destination is unavailable.")
     return destination
 
 
