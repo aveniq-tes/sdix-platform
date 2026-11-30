@@ -69,8 +69,12 @@ def _open_private_root():
     # Walk from the filesystem root using directory descriptors and O_NOFOLLOW.
     # Existing parent permissions are not modified; only the final private root
     # is forced to 0700.
-    directory_flag = getattr(os, "O_DIRECTORY", 0)
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if directory_flag is None or nofollow is None:
+        raise ImproperlyConfigured(
+            "Promotion storage requires directory-descriptor and no-follow support."
+        )
     current_fd = os.open("/", os.O_RDONLY | directory_flag | nofollow)
     try:
         for component in root_path.parts[1:]:
@@ -93,13 +97,19 @@ def _open_private_root():
 
 
 def _open_or_create_directory(parent_fd, name):
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if directory_flag is None or nofollow is None:
+        raise ImproperlyConfigured(
+            "Promotion storage requires directory-descriptor and no-follow support."
+        )
     try:
         os.mkdir(name, mode=0o700, dir_fd=parent_fd)
     except FileExistsError:
         pass
     fd = os.open(
         name,
-        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        os.O_RDONLY | directory_flag | nofollow,
         dir_fd=parent_fd,
     )
     if not stat.S_ISDIR(os.fstat(fd).st_mode):
