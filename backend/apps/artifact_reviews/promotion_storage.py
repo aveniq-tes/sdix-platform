@@ -43,31 +43,53 @@ def _safe_relative_path(value):
 
 
 def _open_private_root():
-    configured = Path(settings.SDIX_PRIVATE_PROMOTION_ROOT)
-    if configured.exists() and configured.is_symlink():
+    configured = Path(settings.SDIX_PRIVATE_PROMOTION_ROOT).expanduser()
+    root_path = Path(os.path.abspath(configured))
+    if root_path == Path("/"):
+        raise ImproperlyConfigured("Promotion staging root cannot be the filesystem root.")
+    if root_path.exists() and root_path.is_symlink():
         raise ImproperlyConfigured("Promotion staging root cannot be a symlink.")
-    root = configured.resolve()
+
     static_root = Path(settings.STATIC_ROOT).resolve()
     upload_root = Path(settings.SDIX_PRIVATE_UPLOAD_ROOT).resolve()
     media_setting = str(settings.MEDIA_ROOT).strip()
     protected_roots = [static_root, upload_root]
     if media_setting:
         protected_roots.append(Path(media_setting).resolve())
+    resolved_root = root_path.resolve()
     if any(
-        root == protected or protected in root.parents or root in protected.parents
+        resolved_root == protected or protected in resolved_root.parents
+        or resolved_root in protected.parents
         for protected in protected_roots
     ):
         raise ImproperlyConfigured(
             "Promotion staging must be separate from quarantine, media, and static storage."
         )
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(root, 0o700)
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(root, flags)
-    if not stat.S_ISDIR(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise ImproperlyConfigured("Promotion staging root must be a directory.")
-    return fd, root
+
+    # Walk from the filesystem root using directory descriptors and O_NOFOLLOW.
+    # Existing parent permissions are not modified; only the final private root
+    # is forced to 0700.
+    directory_flag = getattr(os, "O_DIRECTORY", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    current_fd = os.open("/", os.O_RDONLY | directory_flag | nofollow)
+    try:
+        for component in root_path.parts[1:]:
+            try:
+                os.mkdir(component, mode=0o700, dir_fd=current_fd)
+            except FileExistsError:
+                pass
+            next_fd = os.open(
+                component, os.O_RDONLY | directory_flag | nofollow, dir_fd=current_fd
+            )
+            os.close(current_fd)
+            current_fd = next_fd
+        if not stat.S_ISDIR(os.fstat(current_fd).st_mode):
+            raise ImproperlyConfigured("Promotion staging root must be a directory.")
+        os.fchmod(current_fd, 0o700)
+        return current_fd, root_path
+    except Exception:
+        os.close(current_fd)
+        raise
 
 
 def _open_or_create_directory(parent_fd, name):
