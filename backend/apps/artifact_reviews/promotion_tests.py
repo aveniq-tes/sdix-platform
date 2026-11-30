@@ -40,8 +40,16 @@ class ArtifactPromotionRequestTests(TestCase):
         self.artifact = Artifact.objects.create(
             dataset_version=self.version, original_filename="data.csv",
             detected_format="csv", checksum_sha256="a" * 64, byte_size=8,
-            state=Artifact.State.APPROVED,
         )
+        self.artifact.state = Artifact.State.SCANNING
+        self.artifact.save(update_fields=["state", "updated_at"])
+        self.artifact.scanner_name = "test-scanner"
+        self.artifact.scanner_version = "1"
+        self.artifact.scan_details = {"result": "clean"}
+        self.artifact.state = Artifact.State.CLEAN
+        self.artifact.save(update_fields=["state", "scanner_name", "scanner_version", "scan_details", "updated_at"])
+        self.artifact.state = Artifact.State.APPROVED
+        self.artifact.save(update_fields=["state", "updated_at"])
         self.review = ArtifactReview.objects.create(
             organization=self.organization, created_by=self.owner,
             quarantine_reference="opaque-server-reference",
