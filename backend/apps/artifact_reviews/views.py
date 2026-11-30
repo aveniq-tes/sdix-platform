@@ -8,9 +8,10 @@ from apps.authn.models import APIKey
 from apps.authn.permissions import APIKeyScopePermission
 from apps.organizations.models import Membership, Organization
 
-from .models import ArtifactReview
-from .serializers import ArtifactReviewDecisionSerializer, ArtifactReviewListSerializer, ArtifactReviewSerializer
+from .models import ArtifactReview, ArtifactPromotion
+from .serializers import (ArtifactReviewDecisionSerializer, ArtifactReviewListSerializer, ArtifactReviewSerializer, ArtifactPromotionRequestSerializer, ArtifactPromotionSerializer)
 from .services import decide_review
+from .promotion_services import request_promotion
 
 PRIVILEGED_ROLES = {
     Membership.Role.OWNER,
@@ -103,4 +104,40 @@ class ArtifactReviewDecisionView(APIView):
         return Response(
             ArtifactReviewSerializer(decided).data,
             status=status.HTTP_200_OK,
+        )
+
+
+class ArtifactPromotionRequestView(APIView):
+    permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
+    required_scopes = {"POST": ["artifact_promotions.write"]}
+
+    def post(self, request, organization_id, review_id):
+        organization = _organization_for_request(request, organization_id)
+        review = ArtifactReview.objects.filter(
+            organization=organization, pk=review_id
+        ).first()
+        if review is None:
+            raise NotFound("Artifact review not found.")
+
+        serializer = ArtifactPromotionRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            promotion, created = request_promotion(
+                review_id=review.pk,
+                actor=request.user,
+                destination_type=data["destination_type"],
+                destination_id=data["destination_id"],
+                idempotency_key=data["idempotency_key"],
+                manifest_sha256=data["manifest_sha256"],
+                rationale=data.get("rationale", ""),
+            )
+        except DjangoPermissionDenied as exc:
+            raise PermissionDenied(str(exc)) from exc
+        except DjangoValidationError as exc:
+            raise ValidationError(getattr(exc, "message_dict", exc.messages)) from exc
+
+        return Response(
+            ArtifactPromotionSerializer(promotion).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
