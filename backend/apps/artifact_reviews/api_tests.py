@@ -209,3 +209,131 @@ class ArtifactReviewAPITests(ArtifactFixtureMixin, TestCase):
         self.assertNotIn("manifest_snapshot", item)
         self.assertNotIn("inspection_report", item)
         self.assertNotIn("events", item)
+
+
+from apps.artifact_reviews.models import ArtifactPromotion
+from apps.artifact_reviews.services import decide_review
+from apps.projects.models import ResearchProject
+
+
+class ArtifactPromotionAPITests(ArtifactFixtureMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.org = Organization.objects.create(name="Promotion API Lab", slug="promotion-api-lab")
+        self.other_org = Organization.objects.create(name="Foreign Promotion Lab", slug="foreign-promotion-lab")
+        self.owner = User.objects.create_user(username="promotion-api-owner", password="Strong-password-123")
+        self.auditor = User.objects.create_user(username="promotion-api-auditor", password="Strong-password-123")
+        self.member = User.objects.create_user(username="promotion-api-member", password="Strong-password-123")
+        self.foreign_owner = User.objects.create_user(username="promotion-foreign-owner", password="Strong-password-123")
+        Membership.objects.create(organization=self.org, user=self.owner, role="owner")
+        Membership.objects.create(organization=self.org, user=self.auditor, role="auditor")
+        Membership.objects.create(organization=self.org, user=self.member, role="member")
+        Membership.objects.create(organization=self.other_org, user=self.foreign_owner, role="owner")
+        self.artifact, file_record = self.make_clean_artifact(
+            organization=self.org, user=self.owner, path="promote.csv"
+        )
+        manifest = build_manifest([file_record])
+        report = {
+            "status": "eligible_for_human_review",
+            "approval_allowed": True,
+            "manifest_sha256": manifest["manifest_sha256"],
+        }
+        self.review = create_review(
+            organization=self.org, actor=self.owner, quarantine_reference="private-prom-ref",
+            manifest=manifest, report=report,
+            artifact_bindings={"promote.csv": self.artifact},
+        )
+        decide_review(
+            review_id=self.review.pk, actor=self.auditor, decision="approve",
+            reason="Approved for promotion tests.",
+            manifest_sha256=self.review.manifest_sha256,
+        )
+        self.project = ResearchProject.objects.create(
+            organization=self.org, title="Promotion destination", created_by=self.owner,
+        )
+        self.foreign_project = ResearchProject.objects.create(
+            organization=self.other_org, title="Foreign destination", created_by=self.foreign_owner,
+        )
+        self.client = APIClient()
+        self.url = f"/api/v1/organizations/{self.org.pk}/artifact-reviews/{self.review.pk}/promotions/"
+
+    def payload(self, **overrides):
+        data = {
+            "destination_type": "project",
+            "destination_id": str(self.project.pk),
+            "idempotency_key": "api-promotion-001",
+            "manifest_sha256": self.review.manifest_sha256,
+            "rationale": "Transfer approved artifact to the private research project.",
+        }
+        data.update(overrides)
+        return data
+
+    def test_owner_can_request_private_promotion(self):
+        self.client.force_authenticate(self.owner)
+        response = self.client.post(self.url, self.payload(), format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["status"], "requested")
+        self.assertNotIn("quarantine_reference", response.data)
+        self.assertNotIn("storage_path", response.data)
+        self.assertEqual(ArtifactPromotion.objects.count(), 1)
+
+    def test_request_replay_returns_existing_record(self):
+        self.client.force_authenticate(self.owner)
+        first = self.client.post(self.url, self.payload(), format="json")
+        second = self.client.post(self.url, self.payload(), format="json")
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first.data["id"], second.data["id"])
+        self.assertEqual(ArtifactPromotion.objects.count(), 1)
+
+    def test_member_cannot_request_promotion(self):
+        self.client.force_authenticate(self.member)
+        response = self.client.post(self.url, self.payload(), format="json")
+        self.assertEqual(response.status_code, 404)
+
+    def test_auditor_cannot_request_promotion(self):
+        self.client.force_authenticate(self.auditor)
+        response = self.client.post(self.url, self.payload(), format="json")
+        self.assertEqual(response.status_code, 403)
+
+    def test_cross_tenant_destination_is_rejected(self):
+        self.client.force_authenticate(self.owner)
+        response = self.client.post(
+            self.url, self.payload(destination_id=str(self.foreign_project.pk)), format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(ArtifactPromotion.objects.count(), 0)
+
+    def test_api_key_requires_promotion_scope(self):
+        _, token = create_api_key(
+            organization=self.org, user=self.owner, name="review-only",
+            scopes=["artifact_reviews.read"],
+        )
+        response = APIClient().post(
+            self.url, self.payload(), format="json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_scoped_api_key_can_request_promotion(self):
+        _, token = create_api_key(
+            organization=self.org, user=self.owner, name="promotion-writer",
+            scopes=["artifact_promotions.write"],
+        )
+        response = APIClient().post(
+            self.url, self.payload(), format="json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_api_key_is_tenant_bound(self):
+        _, token = create_api_key(
+            organization=self.org, user=self.owner, name="tenant-bound-promotion",
+            scopes=["artifact_promotions.write"],
+        )
+        foreign_url = f"/api/v1/organizations/{self.other_org.pk}/artifact-reviews/{self.review.pk}/promotions/"
+        response = APIClient().post(
+            foreign_url, self.payload(), format="json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 404)

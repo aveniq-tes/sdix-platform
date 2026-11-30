@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import ArtifactReview, ArtifactReviewEvent, ArtifactReviewFile
+from .models import ArtifactReview, ArtifactReviewEvent, ArtifactReviewFile, ArtifactPromotion
 
 
 class ArtifactReviewFileSerializer(serializers.ModelSerializer):
@@ -73,3 +73,25 @@ class ArtifactReviewDecisionSerializer(serializers.Serializer):
     decision = serializers.ChoiceField(choices=["approve", "reject"])
     reason = serializers.CharField(max_length=4000, allow_blank=False, trim_whitespace=True)
     manifest_sha256 = serializers.RegexField(regex=r"^[0-9a-fA-F]{64}$")
+
+
+class ArtifactPromotionRequestSerializer(serializers.Serializer):
+    destination_type = serializers.ChoiceField(choices=["project", "dataset"])
+    destination_id = serializers.UUIDField()
+    idempotency_key = serializers.CharField(max_length=128, trim_whitespace=True)
+    manifest_sha256 = serializers.RegexField(regex=r"^[0-9a-fA-F]{64}$")
+    rationale = serializers.CharField(max_length=1000, required=False, allow_blank=True, trim_whitespace=True)
+
+
+class ArtifactPromotionSerializer(serializers.ModelSerializer):
+    review_id = serializers.UUIDField(read_only=True)
+    requested_by_username = serializers.CharField(source="requester.username", read_only=True)
+
+    class Meta:
+        model = ArtifactPromotion
+        fields = [
+            "id", "review_id", "destination_type", "destination_id",
+            "manifest_sha256", "status", "attempts", "requested_by_username",
+            "created_at", "updated_at", "completed_at",
+        ]
+        read_only_fields = fields
