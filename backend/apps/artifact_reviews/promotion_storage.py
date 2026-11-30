@@ -1,0 +1,194 @@
+"""Verified, private copy of approved artifact bytes into isolated staging.
+
+This module does not register, publish, or make copied bytes user-accessible.
+The staging root must be private and separate from static/public storage.
+"""
+import hashlib
+import hmac
+import os
+import stat
+import uuid
+from pathlib import Path
+
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+
+from apps.intake.downloads import open_verified_artifact
+from executor_runtime.quarantine_integrity import QuarantineIntegrityError
+
+
+_ALLOWED_EXTENSIONS = {".csv", ".json", ".txt"}
+_CHUNK_SIZE = 1024 * 1024
+
+
+def _safe_relative_path(value):
+    if not isinstance(value, str) or not value or "\\" in value:
+        raise ValidationError("Invalid promotion relative path.")
+    parts = value.split("/")
+    if value.startswith("/") or (len(value) > 1 and value[1] == ":"):
+        raise ValidationError("Promotion path must be relative.")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValidationError("Promotion path contains unsafe components.")
+    if Path(parts[-1]).suffix.lower() not in _ALLOWED_EXTENSIONS:
+        raise ValidationError("Promotion file extension is not allowed.")
+    if any(len(part) > 255 for part in parts):
+        raise ValidationError("Promotion path component is too long.")
+    return parts
+
+
+def _open_private_root():
+    configured = Path(settings.SDIX_PRIVATE_PROMOTION_ROOT)
+    if configured.exists() and configured.is_symlink():
+        raise ImproperlyConfigured("Promotion staging root cannot be a symlink.")
+    root = configured.resolve()
+    static_root = Path(settings.STATIC_ROOT).resolve()
+    if root == static_root or static_root in root.parents:
+        raise ImproperlyConfigured("Promotion staging must be outside STATIC_ROOT.")
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(root, 0o700)
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(root, flags)
+    if not stat.S_ISDIR(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise ImproperlyConfigured("Promotion staging root must be a directory.")
+    return fd, root
+
+
+def _open_or_create_directory(parent_fd, name):
+    try:
+        os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+    except FileExistsError:
+        pass
+    fd = os.open(
+        name,
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        dir_fd=parent_fd,
+    )
+    if not stat.S_ISDIR(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise QuarantineIntegrityError("Promotion destination component is not a directory.")
+    os.fchmod(fd, 0o700)
+    return fd
+
+
+def _open_destination_directory(root_fd, promotion_id, attempt_id, relative_parts):
+    current_fd = os.dup(root_fd)
+    try:
+        for component in [str(promotion_id), str(attempt_id), *relative_parts[:-1]]:
+            next_fd = _open_or_create_directory(current_fd, component)
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
+def copy_approved_review_to_private_staging(*, promotion, review_files, attempt_id):
+    """Copy each verified source to an isolated attempt directory, fail closed.
+
+    A caller must persist the returned inventory and only then advance the
+    promotion state. This function deliberately performs no destination
+    registration and returns no absolute filesystem path.
+    """
+    if promotion.status not in {"requested", "copying"}:
+        raise ValidationError("Promotion is not in a copyable state.")
+    if promotion.manifest_sha256 != promotion.review.manifest_sha256:
+        raise ValidationError("Promotion manifest digest is no longer bound to its review.")
+    attempt_id = uuid.UUID(str(attempt_id))
+    files = list(review_files)
+    if not files:
+        raise ValidationError("Promotion has no approved files.")
+
+    total_cap = int(getattr(settings, "SDIX_PROMOTION_MAX_TOTAL_BYTES", 1024 * 1024 * 1024))
+    per_file_cap = int(settings.SDIX_MAX_UPLOAD_BYTES)
+    total_size = 0
+    inventory = []
+    root_fd, _root = _open_private_root()
+    try:
+        for record in sorted(files, key=lambda item: item.relative_path):
+            parts = _safe_relative_path(record.relative_path)
+            artifact = record.artifact
+            if artifact is None or artifact.state != "approved":
+                raise ValidationError("Promotion source is not approved.")
+            expected_size = int(record.size_bytes)
+            expected_digest = str(record.sha256).lower()
+            if (
+                expected_size < 1 or expected_size > per_file_cap
+                or expected_digest != artifact.checksum_sha256.lower()
+                or expected_size != artifact.byte_size
+                or len(expected_digest) != 64
+            ):
+                raise QuarantineIntegrityError("Approved source metadata is inconsistent.")
+            total_size += expected_size
+            if total_size > total_cap:
+                raise ValidationError("Promotion exceeds the configured total-size limit.")
+
+            parent_fd = _open_destination_directory(root_fd, promotion.pk, attempt_id, parts)
+            temp_name = f".promotion-{uuid.uuid4().hex}.partial"
+            final_name = parts[-1]
+            temp_fd = None
+            source = None
+            try:
+                source = open_verified_artifact(artifact)
+                temp_fd = os.open(
+                    temp_name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                    dir_fd=parent_fd,
+                )
+                digest = hashlib.sha256()
+                copied = 0
+                while True:
+                    chunk = source.read(_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    copied += len(chunk)
+                    if copied > expected_size or copied > per_file_cap:
+                        raise QuarantineIntegrityError("Source exceeded its approved size.")
+                    digest.update(chunk)
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.write(temp_fd, view)
+                        if written <= 0:
+                            raise OSError("short_write")
+                        view = view[written:]
+                os.fsync(temp_fd)
+                if copied != expected_size or not hmac.compare_digest(digest.hexdigest(), expected_digest):
+                    raise QuarantineIntegrityError("Copied bytes do not match approved checksum.")
+                os.fchmod(temp_fd, 0o600)
+                os.close(temp_fd)
+                temp_fd = None
+                # Hard-link publication is atomic and refuses to overwrite a
+                # prior file, protecting idempotent retries from clobbering.
+                os.link(
+                    temp_name, final_name,
+                    src_dir_fd=parent_fd, dst_dir_fd=parent_fd,
+                    follow_symlinks=False,
+                )
+                os.unlink(temp_name, dir_fd=parent_fd)
+                inventory.append({
+                    "relative_path": record.relative_path,
+                    "byte_size": copied,
+                    "sha256": digest.hexdigest(),
+                })
+            finally:
+                if source is not None:
+                    source.close()
+                if temp_fd is not None:
+                    os.close(temp_fd)
+                    try:
+                        os.unlink(temp_name, dir_fd=parent_fd)
+                    except FileNotFoundError:
+                        pass
+                os.close(parent_fd)
+    finally:
+        os.close(root_fd)
+
+    return {
+        "promotion_id": str(promotion.pk),
+        "attempt_id": str(attempt_id),
+        "file_count": len(inventory),
+        "total_size_bytes": total_size,
+        "files": inventory,
+    }
