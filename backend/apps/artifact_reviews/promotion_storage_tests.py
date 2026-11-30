@@ -30,8 +30,8 @@ class PrivatePromotionCopyTests(SimpleTestCase):
         self.promotion = SimpleNamespace(
             pk=self.promotion_id,
             status="requested",
-            manifest_sha256="f" * 64,
-            review=SimpleNamespace(manifest_sha256="f" * 64),
+            manifest_sha256="",
+            review=SimpleNamespace(manifest_sha256="", manifest_snapshot={}),
         )
         self.artifact = SimpleNamespace(
             state="approved",
@@ -44,6 +44,24 @@ class PrivatePromotionCopyTests(SimpleTestCase):
             sha256=self.digest,
             artifact=self.artifact,
         )
+        snapshot = {
+            "manifest_version": 1,
+            "status": "review_required",
+            "files": [{
+                "path": "nested/source.csv",
+                "extension": ".csv",
+                "size_bytes": len(self.data),
+                "sha256": self.digest,
+            }],
+            "file_count": 1,
+            "total_size_bytes": len(self.data),
+            "source": "sandbox_output",
+        }
+        canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+        snapshot["manifest_sha256"] = hashlib.sha256(canonical).hexdigest()
+        self.promotion.manifest_sha256 = snapshot["manifest_sha256"]
+        self.promotion.review.manifest_sha256 = snapshot["manifest_sha256"]
+        self.promotion.review.manifest_snapshot = snapshot
         self.settings = override_settings(
             SDIX_PRIVATE_PROMOTION_ROOT=self.root,
             SDIX_PRIVATE_UPLOAD_ROOT=self.quarantine,
@@ -163,3 +181,20 @@ class PrivatePromotionCopyTests(SimpleTestCase):
         with override_settings(SDIX_PRIVATE_PROMOTION_ROOT=link):
             with self.assertRaises(ImproperlyConfigured):
                 self.copy()
+
+
+    def test_incomplete_file_set_is_rejected(self):
+        extra = SimpleNamespace(
+            relative_path="missing.csv",
+            size_bytes=1,
+            sha256="a" * 64,
+            extension=".csv",
+            artifact=self.artifact,
+        )
+        with self.assertRaises(ValidationError):
+            self.copy(files=[self.review_file, extra])
+
+    def test_promotion_digest_must_match_manifest_snapshot(self):
+        self.promotion.manifest_sha256 = "0" * 64
+        with self.assertRaises(QuarantineIntegrityError):
+            self.copy()
