@@ -45,8 +45,13 @@ def _safe_relative_path(value):
 def _open_private_root():
     configured = Path(settings.SDIX_PRIVATE_PROMOTION_ROOT).expanduser()
     root_path = Path(os.path.abspath(configured))
-    if root_path == Path("/"):
-        raise ImproperlyConfigured("Promotion staging root cannot be the filesystem root.")
+    unsafe_shared_roots = {
+        Path("/tmp"), Path("/var/tmp"), Path("/var"), Path("/home"),
+        Path("/opt"), Path("/usr"), Path("/etc"), Path("/run"),
+        Path("/dev"), Path("/proc"), Path("/sys"),
+    }
+    if root_path == Path("/") or root_path in unsafe_shared_roots:
+        raise ImproperlyConfigured("Promotion staging root must be a dedicated private directory.")
     if root_path.is_symlink():
         raise ImproperlyConfigured("Promotion staging root cannot be a symlink.")
 
