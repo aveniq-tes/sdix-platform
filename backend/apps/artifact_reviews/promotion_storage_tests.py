@@ -200,13 +200,14 @@ class PrivatePromotionCopyTests(SimpleTestCase):
 
     def test_incomplete_file_set_is_rejected(self):
         extra = SimpleNamespace(
+            review_id=self.review_id,
             relative_path="missing.csv",
             size_bytes=1,
             sha256="a" * 64,
             extension=".csv",
             artifact=self.artifact,
         )
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(QuarantineIntegrityError):
             self.copy(files=[self.review_file, extra])
 
     def test_promotion_digest_must_match_manifest_snapshot(self):
