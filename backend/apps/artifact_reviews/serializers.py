@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import ArtifactReview, ArtifactReviewEvent, ArtifactReviewFile
+from .models import ArtifactReview, ArtifactReviewEvent, ArtifactReviewFile, ArtifactPromotion
 
 
 class ArtifactReviewFileSerializer(serializers.ModelSerializer):
@@ -86,8 +86,8 @@ class ArtifactPromotionRequestSerializer(serializers.Serializer):
 class ArtifactPromotionSerializer(serializers.ModelSerializer):
     review_id = serializers.UUIDField(source="review_id", read_only=True)
     requested_by_username = serializers.CharField(source="requester.username", read_only=True)
+
     class Meta:
-        from .models import ArtifactPromotion
         model = ArtifactPromotion
         fields = [
             "id", "review_id", "destination_type", "destination_id",
