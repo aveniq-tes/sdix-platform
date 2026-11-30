@@ -164,3 +164,23 @@ class ArtifactPromotionRequestTests(TestCase):
             promotion.save()
         with self.assertRaises(ValidationError):
             promotion.delete()
+
+
+    def test_archived_project_cannot_be_promotion_destination(self):
+        archived = ResearchProject.objects.create(
+            organization=self.organization, title="Archived destination",
+            status=ResearchProject.Status.ARCHIVED, created_by=self.owner,
+        )
+        with self.assertRaises(ValidationError):
+            self.request(destination_id=archived.pk)
+
+    def test_archived_dataset_cannot_be_promotion_destination(self):
+        archived_dataset = Dataset.objects.create(
+            organization=self.organization, name="Archived target",
+            status=Dataset.Status.ARCHIVED, created_by=self.owner,
+        )
+        with self.assertRaises(ValidationError):
+            self.request(
+                destination_type=ArtifactPromotion.DestinationType.DATASET,
+                destination_id=archived_dataset.pk,
+            )
