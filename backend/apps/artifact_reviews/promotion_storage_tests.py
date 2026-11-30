@@ -26,19 +26,33 @@ class PrivatePromotionCopyTests(SimpleTestCase):
         self.data = b"sample,value\nalpha,1\n"
         self.digest = hashlib.sha256(self.data).hexdigest()
         self.promotion_id = uuid.uuid4()
+        self.review_id = uuid.uuid4()
+        self.organization_id = uuid.uuid4()
         self.attempt_id = uuid.uuid4()
         self.promotion = SimpleNamespace(
             pk=self.promotion_id,
+            review_id=self.review_id,
+            organization_id=self.organization_id,
             status="requested",
             manifest_sha256="",
-            review=SimpleNamespace(manifest_sha256="", manifest_snapshot={}),
+            review=SimpleNamespace(
+                pk=self.review_id,
+                status="approved",
+                inspection_report={"approval_allowed": True},
+                manifest_sha256="",
+                manifest_snapshot={},
+            ),
         )
         self.artifact = SimpleNamespace(
             state="approved",
             checksum_sha256=self.digest,
             byte_size=len(self.data),
+            dataset_version=SimpleNamespace(
+                dataset=SimpleNamespace(organization_id=self.organization_id)
+            ),
         )
         self.review_file = SimpleNamespace(
+            review_id=self.review_id,
             relative_path="nested/source.csv",
             extension=".csv",
             size_bytes=len(self.data),
@@ -198,4 +212,10 @@ class PrivatePromotionCopyTests(SimpleTestCase):
     def test_promotion_digest_must_match_manifest_snapshot(self):
         self.promotion.manifest_sha256 = "0" * 64
         with self.assertRaises(QuarantineIntegrityError):
+            self.copy()
+
+
+    def test_rejects_artifact_from_another_tenant(self):
+        self.artifact.dataset_version.dataset.organization_id = uuid.uuid4()
+        with self.assertRaises(ValidationError):
             self.copy()
