@@ -47,7 +47,7 @@ def _open_private_root():
     root_path = Path(os.path.abspath(configured))
     if root_path == Path("/"):
         raise ImproperlyConfigured("Promotion staging root cannot be the filesystem root.")
-    if root_path.exists() and root_path.is_symlink():
+    if root_path.is_symlink():
         raise ImproperlyConfigured("Promotion staging root cannot be a symlink.")
 
     static_root = Path(settings.STATIC_ROOT).resolve()
