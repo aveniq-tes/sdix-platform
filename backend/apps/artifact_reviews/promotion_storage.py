@@ -43,10 +43,13 @@ def _open_private_root():
     root = configured.resolve()
     static_root = Path(settings.STATIC_ROOT).resolve()
     upload_root = Path(settings.SDIX_PRIVATE_UPLOAD_ROOT).resolve()
-    media_root = Path(settings.MEDIA_ROOT).resolve()
+    media_setting = str(settings.MEDIA_ROOT).strip()
+    protected_roots = [static_root, upload_root]
+    if media_setting:
+        protected_roots.append(Path(media_setting).resolve())
     if any(
         root == protected or protected in root.parents or root in protected.parents
-        for protected in (static_root, upload_root, media_root)
+        for protected in protected_roots
     ):
         raise ImproperlyConfigured(
             "Promotion staging must be separate from quarantine, media, and static storage."
