@@ -153,3 +153,13 @@ class PrivatePromotionCopyTests(SimpleTestCase):
         with override_settings(MEDIA_ROOT=""):
             result = self.copy(attempt=uuid.uuid4())
         self.assertEqual(result["file_count"], 1)
+
+
+    def test_symlink_promotion_root_is_rejected(self):
+        real = Path(self.temp.name) / "real-root"
+        real.mkdir()
+        link = Path(self.temp.name) / "root-link"
+        link.symlink_to(real, target_is_directory=True)
+        with override_settings(SDIX_PRIVATE_PROMOTION_ROOT=link):
+            with self.assertRaises(ImproperlyConfigured):
+                self.copy()
