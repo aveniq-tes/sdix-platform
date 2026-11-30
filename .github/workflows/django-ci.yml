@@ -2,7 +2,7 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging, feature/artifact-quarantine-intake, feature/artifact-review-gate, feature/persisted-artifact-review-workflow, feature/artifact-review-api, hardening/artifact-scan-audit-and-status]
+    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging, feature/artifact-quarantine-intake, feature/artifact-review-gate, feature/persisted-artifact-review-workflow, feature/artifact-review-api, hardening/artifact-scan-audit-and-status, feature/artifact-promotion-records-v1]
   pull_request:
     branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging, feature/artifact-quarantine-intake, feature/artifact-review-gate, feature/persisted-artifact-review-workflow, feature/artifact-review-api, hardening/artifact-scan-audit-and-status]
 
