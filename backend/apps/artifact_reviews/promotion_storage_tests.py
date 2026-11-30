@@ -104,7 +104,7 @@ class PrivatePromotionCopyTests(SimpleTestCase):
             self.copy(files=[malicious])
 
     def test_rejects_backslash_and_unapproved_extension(self):
-        for name in ("nested\\escape.csv", "data.py", "/absolute/data.csv"):
+        for name in ("nested\\escape.csv", "data.py", "/absolute/data.csv", "bad:name.csv", "trailing .csv"):
             malicious = SimpleNamespace(
                 relative_path=name,
                 size_bytes=len(self.data),
@@ -147,3 +147,9 @@ class PrivatePromotionCopyTests(SimpleTestCase):
         with override_settings(SDIX_PROMOTION_MAX_TOTAL_BYTES=2):
             with self.assertRaises(ValidationError):
                 self.copy()
+
+
+    def test_blank_media_root_is_not_treated_as_public_storage(self):
+        with override_settings(MEDIA_ROOT=""):
+            result = self.copy(attempt=uuid.uuid4())
+        self.assertEqual(result["file_count"], 1)
