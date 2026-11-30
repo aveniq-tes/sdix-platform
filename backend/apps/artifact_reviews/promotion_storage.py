@@ -274,6 +274,7 @@ def copy_approved_review_to_private_staging(*, promotion, review_files, attempt_
                     follow_symlinks=False,
                 )
                 os.unlink(temp_name, dir_fd=parent_fd)
+                os.fsync(parent_fd)
                 inventory.append({
                     "relative_path": record.relative_path,
                     "byte_size": copied,
