@@ -9,7 +9,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.test import APIClient
 
@@ -17,7 +17,7 @@ from apps.authn.services import create_api_key
 from apps.common.validators import validate_json_bounds
 from apps.datasets.models import Dataset
 from apps.organizations.models import Membership, Organization
-from config.exceptions import api_exception_handler
+from config.exceptions import api_exception_handler\nfrom config.middleware import RequestBodyLimitMiddleware
 
 User = get_user_model()
 BACKEND_DIR = Path(__file__).resolve().parent.parent
