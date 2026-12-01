@@ -1,7 +1,11 @@
 from rest_framework import serializers
 
+from apps.common.validators import validate_json_bounds
+
 from .models import ResearchActivity
 
+MAX_DETAILS_BYTES = 64 * 1024
+MAX_DETAILS_DEPTH = 6
 
 DETAIL_REQUIREMENTS = {
     ResearchActivity.ActivityType.PROTOCOL: {
@@ -57,7 +61,12 @@ class ResearchActivitySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("Detail field names must be 64 characters or fewer.")
             if not isinstance(item, (str, int, float, bool, list, dict)) and item is not None:
                 raise serializers.ValidationError("Details must contain JSON-compatible values.")
-        return value
+        return validate_json_bounds(
+            value,
+            max_bytes=MAX_DETAILS_BYTES,
+            max_depth=MAX_DETAILS_DEPTH,
+            label="Details",
+        )
 
     def validate(self, attrs):
         activity_type = attrs.get(

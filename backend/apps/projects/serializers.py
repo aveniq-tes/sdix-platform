@@ -31,6 +31,10 @@ class ResearchProjectSerializer(serializers.ModelSerializer):
             "updated_at",
             "dataset_count",
         ]
+        extra_kwargs = {
+            "abstract": {"max_length": 10000},
+            "research_question": {"max_length": 5000},
+        }
 
     def get_dataset_count(self, obj):
         annotated_count = getattr(obj, "dataset_count", None)
