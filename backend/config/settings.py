@@ -19,8 +19,22 @@ if not SECRET_KEY:
         raise RuntimeError("DJANGO_SECRET_KEY must be configured when DEBUG is false.")
     SECRET_KEY = "local-development-only-insecure-key"
 
-if not DEBUG and SECRET_KEY == "local-development-only-insecure-key":
-    raise RuntimeError("A secure DJANGO_SECRET_KEY is required for non-debug environments.")
+# Values that are public in this repository's example files or in Django's
+# own templates must never be accepted outside development.
+_PLACEHOLDER_SECRET_PREFIXES = (
+    "local-development",
+    "replace-with",
+    "django-insecure",
+    "changeme",
+    "change-me",
+)
+if not DEBUG and (
+    SECRET_KEY.lower().startswith(_PLACEHOLDER_SECRET_PREFIXES) or len(SECRET_KEY) < 32
+):
+    raise RuntimeError(
+        "DJANGO_SECRET_KEY must be a unique random value of at least 32 characters "
+        "(generate one with: python -c \"import secrets; print(secrets.token_urlsafe(50))\")."
+    )
 
 ALLOWED_HOSTS = [
     host.strip()
@@ -32,6 +46,8 @@ ALLOWED_HOSTS = [
 ]
 if not DEBUG and not ALLOWED_HOSTS:
     raise RuntimeError("DJANGO_ALLOWED_HOSTS must be configured in production.")
+if not DEBUG and "*" in ALLOWED_HOSTS:
+    raise RuntimeError("DJANGO_ALLOWED_HOSTS must list explicit hostnames; '*' is not allowed in production.")
 
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
@@ -50,9 +66,14 @@ SECURE_PROXY_SSL_HEADER = (
     in {"1", "true", "yes"}
     else None
 )
+# Orchestrator health probes usually speak plain HTTP to the pod; redirecting
+# them to HTTPS would make every probe fail. Health responses carry no secrets.
+SECURE_REDIRECT_EXEMPT = [r"^health/"]
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_HTTPONLY = True
+# Sessions only back the admin and browser-based access; keep them short-lived.
+SESSION_COOKIE_AGE = int(os.getenv("SDIX_SESSION_COOKIE_AGE", str(12 * 60 * 60)))
 CSRF_COOKIE_HTTPONLY = os.getenv(
     "SDIX_CSRF_COOKIE_HTTPONLY", "false"
 ).strip().lower() in {"1", "true", "yes"}
@@ -93,6 +114,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "config.middleware.RequestBodyLimitMiddleware",
+    "config.middleware.APIResponseHeadersMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -131,7 +154,11 @@ if DATABASE_URL:
             DATABASE_URL,
             conn_max_age=60,
             conn_health_checks=True,
-            ssl_require=True,
+            # TLS to the database is mandatory outside development. Local
+            # development databases (for example a Docker Postgres) can opt out.
+            ssl_require=os.getenv(
+                "SDIX_DATABASE_SSL_REQUIRE", "false" if DEBUG else "true"
+            ).strip().lower() in {"1", "true", "yes"},
         )
     }
 else:
@@ -144,7 +171,10 @@ else:
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 12},
+    },
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
@@ -162,6 +192,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 _private_upload_root = os.getenv("SDIX_PRIVATE_UPLOAD_ROOT", "").strip()
 SDIX_PRIVATE_UPLOAD_ROOT = Path(_private_upload_root) if _private_upload_root else REPOSITORY_ROOT / "private_uploads"
 SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+# Ceiling for non-multipart (JSON) request bodies, enforced by
+# config.middleware.RequestBodyLimitMiddleware before any parsing happens.
+SDIX_MAX_REQUEST_BODY_BYTES = int(os.getenv("SDIX_MAX_REQUEST_BODY_BYTES", str(2 * 1024 * 1024)))
 DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 10
@@ -218,10 +251,31 @@ REST_FRAMEWORK = {
         "api_key": os.getenv("SDIX_THROTTLE_API_KEY_RATE", "240/min"),
         "inspection": os.getenv("SDIX_THROTTLE_INSPECTION_RATE", "5/min"),
     },
+    # Fail closed: a view that forgets to declare permissions must not be
+    # readable anonymously. Every current view declares its own.
     "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.IsAuthenticatedOrReadOnly",
+        "rest_framework.permissions.IsAuthenticated",
         "apps.authn.permissions.APIKeyScopePermission",
     ],
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+}
+
+LOG_LEVEL = os.getenv("SDIX_LOG_LEVEL", "INFO").strip().upper()
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"},
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "standard"},
+    },
+    "root": {"handlers": ["console"], "level": LOG_LEVEL},
+    "loggers": {
+        # Request bodies, credentials and dataset contents are never logged.
+        "django.request": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+        "django.security": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+    },
 }
 
 SDIX_CLAMAV_HOST = os.getenv('SDIX_CLAMAV_HOST', '127.0.0.1')
@@ -249,6 +303,10 @@ CELERY_TASK_ROUTES = {
     "sdix.worker.healthcheck": {"queue": "inspections"},
     "sdix.inspection.recover_stale": {"queue": "inspections"},
     "sdix.inspection.dispatch_outbox": {"queue": "inspections"},
+    # Malware scanning has its own queue so it can be scaled and isolated.
+    "sdix.intake.scan_artifact": {"queue": "scanning"},
+    "sdix.intake.dispatch_scan_outbox": {"queue": "scanning"},
+    "sdix.intake.recover_stale_scans": {"queue": "scanning"},
 }
 
 # Recheck abandoned running inspections once per minute. The recovery task
@@ -261,5 +319,13 @@ CELERY_BEAT_SCHEDULE = {
     "dispatch-inspection-outbox-every-15-seconds": {
         "task": "sdix.inspection.dispatch_outbox",
         "schedule": 15.0,
+    },
+    "dispatch-scan-outbox-every-15-seconds": {
+        "task": "sdix.intake.dispatch_scan_outbox",
+        "schedule": 15.0,
+    },
+    "recover-stale-scans-every-minute": {
+        "task": "sdix.intake.recover_stale_scans",
+        "schedule": 60.0,
     },
 }

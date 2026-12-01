@@ -13,7 +13,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.organizations.models import Membership
 from apps.audit.services import record_event
-from .models import Artifact
+from .models import Artifact, ArtifactScanOutboxEvent
 from .validation import hash_upload, validate_upload
 from apps.authn.models import APIKey
 
@@ -82,6 +82,8 @@ class DatasetUploadView(APIView):
         try:
             artifact.file.save(f'{uuid.uuid4().hex}{suffix}', upload, save=False)
             artifact.save()
+            # Same transaction as the artifact: the scan request cannot be lost.
+            ArtifactScanOutboxEvent.objects.create(artifact=artifact)
             record_event(
                 organization=dataset.organization,
                 actor=request.user,

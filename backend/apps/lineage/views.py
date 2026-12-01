@@ -1,4 +1,4 @@
-import hashlib,json
+import hashlib,json,uuid
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import generics,permissions,status,serializers
@@ -108,7 +108,10 @@ class DatasetLineageView(generics.GenericAPIView):
   if not ds:raise NotFound("Dataset not found.")
   nodes=LineageDatasetNode.objects.filter(organization=ds.organization,mapped_dataset=ds).select_related("mapped_version")
   version_id=request.query_params.get("version_id")
-  if version_id:nodes=nodes.filter(mapped_version_id=version_id)
+  if version_id:
+   try:version_id=uuid.UUID(version_id)
+   except ValueError:raise serializers.ValidationError({"version_id":"Must be a valid UUID."}) from None
+   nodes=nodes.filter(mapped_version_id=version_id)
   results=[]
   for node in nodes:
    observations=node.observations.select_related("event").order_by("-event__event_time")[:100]

@@ -6,8 +6,12 @@ import django.db.models.deletion
 
 
 class Migration(migrations.Migration):
+    # Migrations 0002 and 0003 were never committed to this repository, so
+    # this migration depends directly on 0001. Databases that already recorded
+    # those two migrations remain consistent: Django ignores applied
+    # migrations that are not on disk.
     dependencies = [
-        ("intake", "0003_tenant_scoped_private_storage"),
+        ("intake", "0001_initial"),
     ]
 
     operations = [

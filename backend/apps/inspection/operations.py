@@ -7,6 +7,8 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.authn.permissions import APIKeyScopePermission
+
 from .models import InspectionOutboxEvent, InspectionRun
 from .tasks import WORKER_HEARTBEAT_CACHE_KEY
 
@@ -22,9 +24,14 @@ def _age_seconds(value, now):
 
 
 class InspectionOperationsView(APIView):
-    """Admin-only operational snapshot; never returns dataset or event payloads."""
+    """Admin-only operational snapshot; never returns dataset or event payloads.
 
-    permission_classes = [IsAdminUser]
+    The data is global (cross-tenant), so it is reachable only with a staff
+    session. API keys are organisation-scoped and are refused outright.
+    """
+
+    permission_classes = [IsAdminUser, APIKeyScopePermission]
+    allow_api_keys = False
 
     def get(self, request):
         now = timezone.now()

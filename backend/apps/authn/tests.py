@@ -59,6 +59,31 @@ class APIKeyAuthenticationTests(TestCase):
   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
   self.assertEqual(response.status_code,401)
 
+ def test_malformed_key_identifiers_return_401_not_500(self):
+  # A non-UUID key id used to raise an unhandled Django ValidationError (HTTP 500).
+  for token in ('sdix_api_not-a-uuid.secret','sdix_api_.secret','sdix_api_'+'a'*5000+'.secret','sdix_api_nodothere'):
+   response=self.client.get(f'/api/v1/organizations/{self.org.pk}/datasets/',HTTP_AUTHORIZATION=f'Bearer {token}')
+   self.assertEqual(response.status_code,401,token[:40])
+
+ def test_last_used_is_recorded_and_writes_are_rate_limited(self):
+  from datetime import timedelta
+  from django.utils import timezone
+  key,token=create_api_key(organization=self.org,user=self.user,name='usage',scopes=['datasets.read'])
+  url=f'/api/v1/organizations/{self.org.pk}/datasets/'
+  self.assertEqual(self.client.get(url,HTTP_AUTHORIZATION=f'Bearer {token}').status_code,200)
+  key.refresh_from_db()
+  first=key.last_used_at
+  self.assertIsNotNone(first)
+  # A second request inside the window must not rewrite the row.
+  self.client.get(url,HTTP_AUTHORIZATION=f'Bearer {token}')
+  key.refresh_from_db()
+  self.assertEqual(key.last_used_at,first)
+  # Once the window has passed it is refreshed again.
+  APIKey.objects.filter(pk=key.pk).update(last_used_at=timezone.now()-timedelta(minutes=5))
+  self.client.get(url,HTTP_AUTHORIZATION=f'Bearer {token}')
+  key.refresh_from_db()
+  self.assertGreater(key.last_used_at,timezone.now()-timedelta(minutes=1))
+
  def test_api_key_serializer_accepts_all_required_scopes(self):
   from .serializers import APIKeyCreateSerializer, VALID_SCOPES
 
