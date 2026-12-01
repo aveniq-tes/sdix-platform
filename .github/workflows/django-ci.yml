@@ -5,10 +5,22 @@ on:
     branches: [main, feature/executor-claim-lease-protocol]
   pull_request:
     branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol]
+  schedule:
+    # Weekly, so newly published advisories are caught even when nobody pushes.
+    - cron: '17 6 * * 1'
+
+# Least privilege: this workflow only needs to read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       DJANGO_DEBUG: 'true'
       DJANGO_SECRET_KEY: ci-only-test-secret-not-for-deployment
@@ -22,18 +34,48 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Django system check
         run: python backend/manage.py check
+      - name: Production configuration check
+        # Boots the settings the way production does (DEBUG off, real-looking
+        # secret and host) and fails on any Django deploy-check warning.
+        env:
+          DJANGO_DEBUG: 'false'
+          DJANGO_SECRET_KEY: ci-generated-secret-for-deploy-check-only-0123456789abcdef
+          DJANGO_ALLOWED_HOSTS: api.example.com
+          SDIX_SECURE_SSL_REDIRECT: 'true'
+          SDIX_TRUST_PROXY_SSL_HEADER: 'true'
+          SDIX_HSTS_SECONDS: '31536000'
+          # Off by default in real deployments (operator decisions that are
+          # hard to undo); enabled here only to prove the settings are wired.
+          SDIX_HSTS_INCLUDE_SUBDOMAINS: 'true'
+          SDIX_HSTS_PRELOAD: 'true'
+        run: python backend/manage.py check --deploy --fail-level WARNING
       - name: Migration drift check
         run: python backend/manage.py makemigrations --check --dry-run
       - name: Apply migrations
         run: python backend/manage.py migrate --noinput
       - name: Run tests
+        # Discovery (not a hand-kept list) so a new test module can never be
+        # silently left out of CI. Both naming styles used in this repo run.
+        working-directory: backend
         run: |
           set -o pipefail
-          test_targets=(config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests)
-          if [ -f backend/apps/research_activity/test_reproducibility.py ]; then test_targets+=(apps.research_activity.test_reproducibility); fi
-          if [ -d backend/apps/research_execution ]; then test_targets+=(apps.research_execution.tests); fi
-          python backend/manage.py test "${test_targets[@]}" -v 2 2>&1 | tee /tmp/sdix-test-output.log
+          for pattern in '*tests.py' 'test_*.py'; do
+            python manage.py test --pattern="$pattern" -v 2 2>&1 | tee -a /tmp/sdix-test-output.log
+          done
           if ! grep -Eq 'Ran [1-9][0-9]* tests?' /tmp/sdix-test-output.log; then
             echo '::error::Django reported no executed tests.'
             exit 1
           fi
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Audit pinned dependencies for known vulnerabilities
+        run: |
+          python -m pip install pip-audit
+          pip-audit --requirement requirements.txt
