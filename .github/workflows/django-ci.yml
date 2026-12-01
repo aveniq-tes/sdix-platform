@@ -31,7 +31,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt coverage
       - name: Django system check
         run: python backend/manage.py check
       - name: Production configuration check
@@ -60,12 +60,15 @@ jobs:
         run: |
           set -o pipefail
           for pattern in '*tests.py' 'test_*.py'; do
-            python manage.py test --pattern="$pattern" -v 2 2>&1 | tee -a /tmp/sdix-test-output.log
+            coverage run -a manage.py test --pattern="$pattern" -v 2 2>&1 | tee -a /tmp/sdix-test-output.log
           done
           if ! grep -Eq 'Ran [1-9][0-9]* tests?' /tmp/sdix-test-output.log; then
             echo '::error::Django reported no executed tests.'
             exit 1
           fi
+      - name: Coverage report and threshold
+        working-directory: backend
+        run: coverage report
 
   dependency-audit:
     runs-on: ubuntu-latest

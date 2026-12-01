@@ -1,0 +1,16 @@
+[run]
+branch = True
+source = apps,config
+omit =
+    */migrations/*
+    */tests.py
+    */test_*.py
+    */*_tests.py
+    manage.py
+
+[report]
+# Measured at 84% when this floor was set; the floor leaves headroom for noise
+# while still failing on a real drop in coverage.
+fail_under = 80
+skip_empty = True
+show_missing = False
