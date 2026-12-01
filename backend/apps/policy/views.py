@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 from rest_framework import generics, permissions
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
@@ -128,8 +129,8 @@ def authorize_policy_check_request(request, dataset, action):
         dataset=dataset,
         action=action,
     ).filter(
-        models.Q(subject_user=request.user)
-        | models.Q(
+        Q(subject_user=request.user)
+        | Q(
             subject_organization__memberships__user=request.user,
             subject_organization__memberships__is_active=True,
         )
