@@ -107,6 +107,7 @@ class ArtifactScanRetryView(APIView):
                 event.status = ArtifactScanOutboxEvent.Status.PENDING
                 event.attempts = 0
                 event.next_attempt_at = timezone.now()
+                event.dispatching_at = None
                 event.published_at = None
                 event.last_error = ""
                 event.save(
@@ -114,6 +115,7 @@ class ArtifactScanRetryView(APIView):
                         "status",
                         "attempts",
                         "next_attempt_at",
+                        "dispatching_at",
                         "published_at",
                         "last_error",
                     ]

@@ -22,84 +22,101 @@ def scan_quarantine_artifact_task(artifact_id):
     return process_artifact(artifact_id)
 
 
+def _apply_dispatch_failure(event, exc):
+    """Persist retry state and audit while the caller holds the event row lock."""
+    event.attempts += 1
+    # Broker exception text can contain connection details or credentials.
+    # Persist a stable classification rather than raw exception content.
+    event.dispatching_at = None
+    event.last_error = "broker_dispatch_failed"
+    if event.attempts >= OUTBOX_MAX_ATTEMPTS:
+        event.status = ArtifactScanOutboxEvent.Status.DEAD
+        outcome = "dead"
+        audit_type = "artifact.scan.dispatch_dead_lettered"
+    else:
+        delay = min(
+            OUTBOX_BASE_DELAY_SECONDS * (2 ** (event.attempts - 1)),
+            OUTBOX_MAX_DELAY_SECONDS,
+        )
+        event.status = ArtifactScanOutboxEvent.Status.PENDING
+        event.next_attempt_at = timezone.now() + timedelta(seconds=delay)
+        outcome = "retried"
+        audit_type = "artifact.scan.dispatch_retry_scheduled"
+
+    event.save(
+        update_fields=[
+            "attempts",
+            "last_error",
+            "status",
+            "dispatching_at",
+            "next_attempt_at",
+        ]
+    )
+    record_event(
+        organization=event.artifact.dataset_version.dataset.organization,
+        actor=None,
+        event_type=audit_type,
+        target_type="artifact",
+        target_id=event.artifact_id,
+        metadata={"status": outcome},
+    )
+    return outcome
+
+
 def _record_dispatch_failure(event_id, exc):
-    """Persist retry state and an audit event after broker publication fails."""
+    """Testable failure transition for a claimed or legacy pending event."""
     with transaction.atomic():
         event = (
             ArtifactScanOutboxEvent.objects.select_for_update()
             .select_related("artifact__dataset_version__dataset")
-            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
+            .filter(
+                pk=event_id,
+                status__in=[
+                    ArtifactScanOutboxEvent.Status.DISPATCHING,
+                    ArtifactScanOutboxEvent.Status.PENDING,
+                ],
+            )
             .first()
         )
         if event is None:
             return "ignored"
-
-        event.attempts += 1
-        # Broker exception text can contain connection details or credentials.
-        # Persist a stable classification rather than raw exception content.
-        event.last_error = "broker_dispatch_failed"
-        if event.attempts >= OUTBOX_MAX_ATTEMPTS:
-            event.status = ArtifactScanOutboxEvent.Status.DEAD
-            outcome = "dead"
-            audit_type = "artifact.scan.dispatch_dead_lettered"
-        else:
-            delay = min(
-                OUTBOX_BASE_DELAY_SECONDS * (2 ** (event.attempts - 1)),
-                OUTBOX_MAX_DELAY_SECONDS,
-            )
-            event.next_attempt_at = timezone.now() + timedelta(seconds=delay)
-            outcome = "retried"
-            audit_type = "artifact.scan.dispatch_retry_scheduled"
-
-        event.save(
-            update_fields=[
-                "attempts",
-                "last_error",
-                "status",
-                "next_attempt_at",
-            ]
-        )
-        record_event(
-            organization=event.artifact.dataset_version.dataset.organization,
-            actor=None,
-            event_type=audit_type,
-            target_type="artifact",
-            target_id=event.artifact_id,
-            metadata={"status": outcome},
-        )
-        return outcome
+        return _apply_dispatch_failure(event, exc)
 
 
 def _publish_scan_event(event_id, artifact_id):
-    """Publish only after the outbox-selection transaction has committed.
+    """Publish a committed outbox event while holding its dispatch reservation.
 
-    A crash after broker acceptance but before marking the event published can
-    cause duplicate delivery. The artifact's row lock and scan token make that
-    delivery safe; losing a task because its artifact transaction was uncommitted
-    is not safe.
+    The reservation is created in the original upload/retry transaction and
+    committed before this callback runs. The row lock here prevents another
+    callback or retry from invalidating the reservation between validation,
+    broker acceptance, and the PUBLISHED transition.
     """
-    try:
-        scan_quarantine_artifact_task.apply_async(
-            args=[str(artifact_id)],
-            queue="scanning",
-            task_id=f"artifact-scan-outbox-{event_id}",
-        )
-    except Exception as exc:
-        return _record_dispatch_failure(event_id, exc)
-
     with transaction.atomic():
         event = (
             ArtifactScanOutboxEvent.objects.select_for_update()
             .select_related("artifact__dataset_version__dataset")
-            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.PENDING)
+            .filter(pk=event_id, status=ArtifactScanOutboxEvent.Status.DISPATCHING)
             .first()
         )
         if event is None:
             return "ignored"
+
+        try:
+            scan_quarantine_artifact_task.apply_async(
+                args=[str(artifact_id)],
+                queue="scanning",
+                task_id=f"artifact-scan-outbox-{event_id}",
+            )
+        except Exception as exc:
+            return _apply_dispatch_failure(event, exc)
+
         event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
+        event.dispatching_at = None
         event.published_at = timezone.now()
         event.last_error = ""
-        event.save(update_fields=["status", "published_at", "last_error"])
+        event.save(
+            update_fields=["status", "dispatching_at", "published_at", "last_error"]
+        )
         record_event(
             organization=event.artifact.dataset_version.dataset.organization,
             actor=None,
@@ -113,7 +130,7 @@ def _publish_scan_event(event_id, artifact_id):
 
 @shared_task(name="sdix.intake.dispatch_scan_outbox")
 def dispatch_quarantine_scan_outbox_task(batch_size=100):
-    """Schedule due scan events for publication after their DB locks are released."""
+    """Reserve due scan events, then publish after the reservation commits."""
     now = timezone.now()
     event_ids = list(
         ArtifactScanOutboxEvent.objects.filter(
@@ -138,6 +155,12 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
             if event is None:
                 continue
 
+            # Persist the reservation before releasing the row lock. Competing
+            # dispatchers then observe DISPATCHING rather than PENDING.
+            ArtifactScanOutboxEvent.objects.filter(pk=event["id"]).update(
+                status=ArtifactScanOutboxEvent.Status.DISPATCHING,
+                dispatching_at=timezone.now(),
+            )
             transaction.on_commit(
                 lambda event_id=event["id"], artifact_id=event["artifact_id"]:
                     _publish_scan_event(event_id, artifact_id)
@@ -150,5 +173,5 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
 
 @shared_task(name="sdix.intake.recover_stale_scans")
 def recover_stale_quarantine_scans_task(stale_minutes=15):
-    """Fail and requeue scans abandoned by a lost worker."""
+    """Fail abandoned scans and reclaim expired outbox dispatch reservations."""
     return {"recovered": recover_stale_scans(stale_minutes=stale_minutes)}
