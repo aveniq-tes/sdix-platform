@@ -100,6 +100,44 @@ def get_dataset(request, dataset_id):
 
     return dataset
 
+def authorize_policy_check_request(request, dataset, action):
+    """
+    Prevent unrelated authenticated users from creating policy decisions
+    and audit events against another tenant's dataset.
+
+    Dataset-tenant members may check all supported actions. External users
+    may check grant-controlled actions only when they are the named user
+    or an active member of an organisation targeted by a grant for that
+    dataset/action. API keys remain tenant-bound.
+    """
+    membership = Membership.objects.filter(
+        organization=dataset.organization,
+        user=request.user,
+        is_active=True,
+    ).first()
+
+    if membership:
+        return
+
+    if isinstance(request.auth, APIKey):
+        # API keys are organization credentials, not external subject credentials.
+        raise NotFound("Dataset not found.")
+
+    grant_subject = AccessGrant.objects.filter(
+        organization=dataset.organization,
+        dataset=dataset,
+        action=action,
+    ).filter(
+        models.Q(subject_user=request.user)
+        | models.Q(
+            subject_organization__memberships__user=request.user,
+            subject_organization__memberships__is_active=True,
+        )
+    ).distinct().exists()
+
+    if not grant_subject:
+        raise NotFound("Dataset not found.")
+
 
 class OrganizationGrantListCreateView(generics.ListCreateAPIView):
     required_scopes = {
@@ -224,6 +262,12 @@ class DatasetPolicyCheckView(generics.GenericAPIView):
             context={"dataset": dataset},
         )
         serializer.is_valid(raise_exception=True)
+
+        authorize_policy_check_request(
+            request,
+            dataset,
+            serializer.validated_data["action"],
+        )
 
         decision = evaluate_access(
             actor=request.user,
