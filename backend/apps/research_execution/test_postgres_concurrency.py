@@ -7,15 +7,18 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, connections
 from django.test import TransactionTestCase, skipUnlessDBFeature
 
 from apps.organizations.models import Membership, Organization
 from apps.projects.models import ResearchProject
 from apps.research_activity.models import ReproducibilitySnapshot
 from .attempt_models import ExecutionAttempt, ExecutionEvent, issue_executor_credential
-from .executor_services import claim_next_attempt
-from .lifecycle_services import recover_expired_attempts
+from .executor_services import claim_next_attempt, heartbeat_attempt
+from .lifecycle_services import (
+    acknowledge_cancel, finish_attempt, recover_expired_attempts,
+    request_cancel, start_attempt,
+)
 from .models import ExecutionEnvironment, ResearchExecution
 
 
@@ -83,9 +86,12 @@ class PostgresExecutorConcurrencyTests(TransactionTestCase):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
-                return fn()
+                try:
+                    return fn()
+                except Exception as exc:
+                    return exc
             finally:
-                close_old_connections()
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=len(callables)) as pool:
             futures = [pool.submit(run, fn) for fn in callables]
@@ -150,3 +156,87 @@ class PostgresExecutorConcurrencyTests(TransactionTestCase):
             ).count(),
             1,
         )
+
+
+    def test_heartbeat_racing_with_expiry_recovery_has_one_valid_winner(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from rest_framework.exceptions import ValidationError
+
+        attempt = self.create_queued_execution()
+        credential = self.credentials[0]
+        claim = claim_next_attempt(credential)
+        attempt.refresh_from_db()
+        # The lease is still valid at wall-clock time, but the recovery worker
+        # evaluates it against a deterministic future cutoff.
+        recovery_cutoff = timezone.now() + timedelta(seconds=60)
+
+        def heartbeat():
+            return heartbeat_attempt(
+                credential, attempt.pk, claim["lease_token"], lease_seconds=180,
+            )
+
+        def recover():
+            return recover_expired_attempts(now=recovery_cutoff)
+
+        results = self.run_concurrently([heartbeat, recover])
+        attempt.refresh_from_db()
+        attempt.execution.refresh_from_db()
+
+        self.assertFalse(isinstance(results[1], Exception), results[1])
+        heartbeat_succeeded = not isinstance(results[0], Exception)
+        if heartbeat_succeeded:
+            self.assertEqual(attempt.state, ExecutionAttempt.State.CLAIMED)
+            self.assertGreater(attempt.lease_expires_at, recovery_cutoff)
+            self.assertEqual(attempt.execution.state, ResearchExecution.State.QUEUED)
+            self.assertEqual(
+                ExecutionAttempt.objects.filter(execution=attempt.execution).count(), 1,
+            )
+        else:
+            self.assertIsInstance(results[0], ValidationError)
+            self.assertEqual(attempt.state, ExecutionAttempt.State.LEASE_EXPIRED)
+            self.assertEqual(attempt.execution.state, ResearchExecution.State.QUEUED)
+            self.assertEqual(
+                ExecutionAttempt.objects.filter(
+                    execution=attempt.execution,
+                    state=ExecutionAttempt.State.QUEUED,
+                ).count(), 1,
+            )
+
+    def test_cancellation_racing_with_finish_has_one_terminal_outcome(self):
+        from rest_framework.exceptions import ValidationError
+
+        attempt = self.create_queued_execution()
+        credential = self.credentials[0]
+        claim = claim_next_attempt(credential)
+        start_attempt(credential, attempt.pk, claim["lease_token"])
+
+        def finish():
+            return finish_attempt(
+                credential, attempt.pk, claim["lease_token"],
+                outcome="succeeded", output_manifest={"artifacts": []},
+            )
+
+        def cancel():
+            return request_cancel(attempt.execution_id, self.user)
+
+        results = self.run_concurrently([finish, cancel])
+        attempt.refresh_from_db()
+        attempt.execution.refresh_from_db()
+
+        if attempt.state == ExecutionAttempt.State.SUCCEEDED:
+            self.assertFalse(isinstance(results[0], Exception))
+            self.assertIsInstance(results[1], ValidationError)
+            self.assertEqual(attempt.execution.state, ResearchExecution.State.SUCCEEDED)
+        else:
+            self.assertIsInstance(results[0], ValidationError)
+            self.assertFalse(isinstance(results[1], Exception))
+            # request_cancel marks the execution CANCELLING; the running
+            # attempt remains RUNNING until the executor acknowledges.
+            self.assertEqual(attempt.state, ExecutionAttempt.State.RUNNING)
+            self.assertEqual(attempt.execution.state, ResearchExecution.State.CANCELLING)
+            acknowledge_cancel(credential, attempt.pk, claim["lease_token"])
+            attempt.refresh_from_db()
+            attempt.execution.refresh_from_db()
+            self.assertEqual(attempt.state, ExecutionAttempt.State.CANCELLED)
+            self.assertEqual(attempt.execution.state, ResearchExecution.State.CANCELLED)
