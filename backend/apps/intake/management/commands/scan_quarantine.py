@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from apps.audit.services import record_event
-from apps.intake.models import Artifact
+from apps.intake.models import Artifact, ArtifactScanOutboxEvent
 from apps.intake.scanner import ClamAVScanner,ScannerUnavailable
 
 def process_artifact(artifact_id,scanner=None):
@@ -54,6 +54,15 @@ def recover_stale_scans(stale_minutes=15):
             artifact.state=Artifact.State.FAILED
             artifact.scan_details={'error_type':'stale_worker_recovery'}
             artifact.save(update_fields=['state','scan_details','updated_at'])
+            # Re-arm the durable scan request so the Celery dispatcher retries it.
+            # Artifacts uploaded before the outbox existed get an event created here.
+            event,_=ArtifactScanOutboxEvent.objects.select_for_update().get_or_create(artifact=artifact)
+            event.status=ArtifactScanOutboxEvent.Status.PENDING
+            event.attempts=0
+            event.next_attempt_at=timezone.now()
+            event.published_at=None
+            event.last_error='stale_scan_recovered'
+            event.save(update_fields=['status','attempts','next_attempt_at','published_at','last_error'])
             record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
             recovered+=1
     return recovered
