@@ -25,7 +25,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 def _import_settings(**env):
     """Import config.settings in a clean interpreter and report the outcome."""
-    child_env = {k: v for k, v in os.environ.items() if not k.startswith(('DJANGO_', 'SDIX_'))}
+    child_env = {k: v for k, v in os.environ.items() if not k.startswith(('DJANGO_', 'SDIX_')) and k not in {'DATABASE_URL', 'REDIS_URL'}}
     child_env.update(env)
     return subprocess.run(
         [sys.executable, '-c', 'import config.settings'],
@@ -43,9 +43,40 @@ class ProductionSettingsGuardTests(SimpleTestCase):
 
     def test_valid_production_configuration_starts(self):
         result = _import_settings(
-            DJANGO_DEBUG='false', DJANGO_SECRET_KEY=self.GOOD_SECRET, DJANGO_ALLOWED_HOSTS=self.GOOD_HOSTS,
+            SDIX_ENVIRONMENT='production', DJANGO_DEBUG='false',
+            DJANGO_SECRET_KEY=self.GOOD_SECRET, DJANGO_ALLOWED_HOSTS=self.GOOD_HOSTS,
+            DATABASE_URL='postgres://sdix:ci-password@localhost:5432/sdix',
+            REDIS_URL='redis://localhost:6379/0',
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_production_requires_database_url(self):
+        result = _import_settings(
+            SDIX_ENVIRONMENT='production', DJANGO_DEBUG='false',
+            DJANGO_SECRET_KEY=self.GOOD_SECRET, DJANGO_ALLOWED_HOSTS=self.GOOD_HOSTS,
+            REDIS_URL='redis://localhost:6379/0',
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('DATABASE_URL', result.stderr)
+
+    def test_production_requires_redis_url(self):
+        result = _import_settings(
+            SDIX_ENVIRONMENT='production', DJANGO_DEBUG='false',
+            DJANGO_SECRET_KEY=self.GOOD_SECRET, DJANGO_ALLOWED_HOSTS=self.GOOD_HOSTS,
+            DATABASE_URL='postgres://sdix:ci-password@localhost:5432/sdix',
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('REDIS_URL', result.stderr)
+
+    def test_production_rejects_debug_enabled(self):
+        result = _import_settings(
+            SDIX_ENVIRONMENT='production', DJANGO_DEBUG='true',
+            DJANGO_SECRET_KEY=self.GOOD_SECRET, DJANGO_ALLOWED_HOSTS=self.GOOD_HOSTS,
+            DATABASE_URL='postgres://sdix:ci-password@localhost:5432/sdix',
+            REDIS_URL='redis://localhost:6379/0',
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('DJANGO_DEBUG', result.stderr)
 
     def test_placeholder_secret_from_example_file_is_rejected(self):
         result = _import_settings(
