@@ -78,6 +78,8 @@ class ArtifactScanAPITests(TestCase):
         self.assertNotIn("scan_details", response.data)
         self.assertNotIn("storage", response.data)
         self.assertNotIn("file", response.data)
+        self.assertNotIn("scanner_name", response.data)
+        self.assertNotIn("scanner_version", response.data)
 
     def test_nonmember_cannot_read_scan_status(self):
         self.client.force_authenticate(self.other_owner)

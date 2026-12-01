@@ -19,6 +19,14 @@ def process_artifact(artifact_id,scanner=None):
         artifact.state=Artifact.State.SCANNING
         artifact.scan_token=scan_token
         artifact.save(update_fields=['state','scan_token','updated_at'])
+        record_event(
+            organization=artifact.dataset_version.dataset.organization,
+            actor=None,
+            event_type='artifact.scan.started',
+            target_type='artifact',
+            target_id=artifact.pk,
+            metadata={'status': 'scanning'},
+        )
     try:
         with artifact.file.open('rb') as source:
             result=scanner.scan_stream(source,settings.SDIX_MAX_UPLOAD_BYTES)
@@ -64,14 +72,59 @@ def recover_stale_scans(stale_minutes=15):
             artifact.scan_token=None
             artifact.scan_details={'error_type':'stale_worker_recovery'}
             artifact.save(update_fields=['state','scan_token','scan_details','updated_at'])
-            record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.failed',target_type='artifact',target_id=artifact.pk,metadata={'status':'failed'})
+            record_event(organization=artifact.dataset_version.dataset.organization,actor=None,event_type='artifact.scan.recovery_scheduled',target_type='artifact',target_id=artifact.pk,metadata={'status':'retry_queued'})
             ArtifactScanOutboxEvent.objects.filter(artifact=artifact).update(
                 status=ArtifactScanOutboxEvent.Status.PENDING,
+                dispatching_at=None,
                 next_attempt_at=timezone.now(),
                 published_at=None,
                 last_error='stale_scan_recovered',
             )
             recovered+=1
+    # A dispatcher can crash after committing its reservation but before
+    # invoking the on-commit broker callback. Reclaim only reservations whose
+    # lease has expired; the callback itself is fenced by the DISPATCHING state.
+    stale_dispatches = list(
+        ArtifactScanOutboxEvent.objects.filter(
+            status=ArtifactScanOutboxEvent.Status.DISPATCHING,
+            dispatching_at__lt=cutoff,
+        ).values_list("pk", flat=True)
+    )
+    for event_id in stale_dispatches:
+        with transaction.atomic():
+            event = (
+                ArtifactScanOutboxEvent.objects.select_for_update()
+                .select_related("artifact__dataset_version__dataset")
+                .filter(
+                    pk=event_id,
+                    status=ArtifactScanOutboxEvent.Status.DISPATCHING,
+                    dispatching_at__lt=cutoff,
+                )
+                .first()
+            )
+            if event is None:
+                continue
+            event.status = ArtifactScanOutboxEvent.Status.PENDING
+            event.dispatching_at = None
+            event.next_attempt_at = timezone.now()
+            event.last_error = "stale_dispatch_recovered"
+            event.save(
+                update_fields=[
+                    "status",
+                    "dispatching_at",
+                    "next_attempt_at",
+                    "last_error",
+                ]
+            )
+            record_event(
+                organization=event.artifact.dataset_version.dataset.organization,
+                actor=None,
+                event_type="artifact.scan.dispatch_recovery_scheduled",
+                target_type="artifact",
+                target_id=event.artifact_id,
+                metadata={"status": "retry_queued"},
+            )
+            recovered += 1
     return recovered
 
 class Command(BaseCommand):

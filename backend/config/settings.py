@@ -132,7 +132,9 @@ if DATABASE_URL:
             DATABASE_URL,
             conn_max_age=60,
             conn_health_checks=True,
-            ssl_require=True,
+            ssl_require=os.getenv(
+                "SDIX_DATABASE_SSL_REQUIRE", "true"
+            ).strip().lower() in {"1", "true", "yes"},
         )
     }
 else:

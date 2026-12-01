@@ -62,8 +62,6 @@ class ArtifactScanStatusView(APIView):
                 "state": artifact.state,
                 "created_at": artifact.created_at,
                 "updated_at": artifact.updated_at,
-                "scanner_name": artifact.scanner_name or None,
-                "scanner_version": artifact.scanner_version or None,
             }
         )
 
@@ -109,6 +107,7 @@ class ArtifactScanRetryView(APIView):
                 event.status = ArtifactScanOutboxEvent.Status.PENDING
                 event.attempts = 0
                 event.next_attempt_at = timezone.now()
+                event.dispatching_at = None
                 event.published_at = None
                 event.last_error = ""
                 event.save(
@@ -116,6 +115,7 @@ class ArtifactScanRetryView(APIView):
                         "status",
                         "attempts",
                         "next_attempt_at",
+                        "dispatching_at",
                         "published_at",
                         "last_error",
                     ]

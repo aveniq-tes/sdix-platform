@@ -124,6 +124,7 @@ class ArtifactScanOutboxEvent(models.Model):
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
+        DISPATCHING = "dispatching", "Dispatching"
         PUBLISHED = "published", "Published"
         DEAD = "dead", "Dead letter"
 
@@ -140,6 +141,7 @@ class ArtifactScanOutboxEvent(models.Model):
     )
     attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField(default=timezone.now)
+    dispatching_at = models.DateTimeField(null=True, blank=True)
     published_at = models.DateTimeField(null=True, blank=True)
     last_error = models.CharField(max_length=240, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

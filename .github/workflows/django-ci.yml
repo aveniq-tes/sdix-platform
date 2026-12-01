@@ -2,9 +2,9 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging, feature/artifact-quarantine-intake, feature/artifact-review-gate, feature/persisted-artifact-review-workflow, feature/artifact-review-api]
+    branches: [main, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging, feature/artifact-quarantine-intake, feature/artifact-review-gate, feature/persisted-artifact-review-workflow, feature/artifact-review-api, hardening/artifact-scan-audit-and-status]
   pull_request:
-    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging, feature/artifact-quarantine-intake, feature/artifact-review-gate, feature/persisted-artifact-review-workflow, feature/artifact-review-api]
+    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, feature/execution-lifecycle-recovery, feature/isolated-executor-runtime-foundation, feature/executor-sandbox-proof-of-concept, feature/sandbox-isolation-verification, feature/secure-dataset-staging, feature/artifact-quarantine-intake, feature/artifact-review-gate, feature/persisted-artifact-review-workflow, feature/artifact-review-api, hardening/artifact-scan-audit-and-status]
 
 jobs:
   checks:
@@ -29,7 +29,7 @@ jobs:
       - name: Run tests
         run: |
           set -o pipefail
-          python backend/manage.py test config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.research_activity.test_reproducibility apps.research_execution.tests apps.research_execution.test_lifecycle apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests apps.artifact_reviews.tests apps.artifact_reviews.api_tests -v 2 2>&1 | tee /tmp/sdix-test-output.log
+          python backend/manage.py test config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.research_activity.test_reproducibility apps.research_execution.tests apps.research_execution.test_lifecycle apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.intake.test_scan_tasks apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests apps.artifact_reviews.tests apps.artifact_reviews.api_tests -v 2 2>&1 | tee /tmp/sdix-test-output.log
           if ! grep -Eq 'Ran [1-9][0-9]* tests?' /tmp/sdix-test-output.log; then
             echo '::error::Django reported no executed tests.'
             exit 1
@@ -40,3 +40,37 @@ jobs:
 
       - name: Sandbox isolation probe unit tests
         run: python -m unittest discover -s backend/executor_runtime -p 'test_isolation_probe.py' -v
+
+  postgres-scan-concurrency:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: sdix
+          POSTGRES_USER: sdix
+          POSTGRES_PASSWORD: sdix-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sdix -d sdix"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DJANGO_DEBUG: 'true'
+      DJANGO_SECRET_KEY: ci-only-test-secret-not-for-deployment
+      DATABASE_URL: postgres://sdix:sdix-ci-password@127.0.0.1:5432/sdix
+      SDIX_DATABASE_SSL_REQUIRE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Apply migrations on PostgreSQL
+        run: python backend/manage.py migrate --noinput
+      - name: Verify artifact scan retry concurrency on PostgreSQL
+        run: python backend/manage.py test apps.intake.test_postgres_scan_concurrency -v 2
