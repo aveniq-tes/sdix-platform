@@ -25,7 +25,7 @@ Run states: queued, running, completed, failed, cancelled. Findings are immutabl
 
 ## Security
 - Only scanner-clean artifacts may be inspected.
-- Initial synchronous inspection limit: 20 MiB and 25,000 records; larger workloads require a worker.
+- Inspection limit: 20 MiB and 25,000 records per run (`MAX_ROWS` in `inspectors.py`). Runs are queued through a transactional outbox and executed by a Celery worker; larger workloads need the limits raised deliberately and re-tested.
 - Use safe standard-library parsing only; no code execution, macros, archive extraction, or unrestricted network.
 - Parser exceptions produce failed runs, not partial approval.
 - Findings and locators are tenant-scoped and disclosure-controlled.
@@ -44,4 +44,4 @@ No automatic correction, no blanket trust score, no rights approval, no scientif
 
 
 ## Implementation status
-A synchronous MVP is implemented for scanner-clean CSV/JSON artifacts with a 20 MiB cap and 100,000-record limit. It reports schema/type profiles, missingness, duplicates, numeric summaries and IQR flags, and email/phone patterns without copying raw matched values into findings. Findings are immutable and reviews append-only. Runtime tests are authored but not executed. The synchronous endpoint is not suitable for large datasets; a background worker is required before increasing limits.
+Inspection is implemented for scanner-clean CSV/JSON artifacts with a 20 MiB cap and a 25,000-record limit, queued through an outbox and run by a Celery worker. It reports schema/type profiles, missingness, duplicates, numeric summaries and IQR flags, and email/phone patterns without copying raw matched values into findings. Findings are immutable and reviews append-only. Runtime tests exist and pass locally; CI status is tracked separately. The record limit is deliberately low: parser and resource isolation are not yet in place, so raise it only after they are.
