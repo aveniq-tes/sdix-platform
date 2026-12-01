@@ -2,9 +2,9 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol]
+    branches: [main, feature/executor-claim-lease-protocol, security/hardening-and-repo-integrity, security/hardening-review-fixes]
   pull_request:
-    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol]
+    branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol, security/hardening-and-repo-integrity, security/hardening-review-fixes]
   schedule:
     # Weekly, so newly published advisories are caught even when nobody pushes.
     - cron: '17 6 * * 1'
@@ -38,8 +38,11 @@ jobs:
         # Boots the settings the way production does (DEBUG off, real-looking
         # secret and host) and fails on any Django deploy-check warning.
         env:
+          SDIX_ENVIRONMENT: production
           DJANGO_DEBUG: 'false'
           DJANGO_SECRET_KEY: ci-generated-secret-for-deploy-check-only-0123456789abcdef
+          DATABASE_URL: postgres://sdix:ci-password@127.0.0.1:5432/sdix
+          REDIS_URL: redis://127.0.0.1:6379/0
           DJANGO_ALLOWED_HOSTS: api.example.com
           SDIX_SECURE_SSL_REDIRECT: 'true'
           SDIX_TRUST_PROXY_SSL_HEADER: 'true'
