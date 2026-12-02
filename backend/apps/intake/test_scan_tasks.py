@@ -343,24 +343,6 @@ class QuarantineScanOutboxTests(TestCase):
         )
 
 
-class FakeScanner:
-    scan_count = 0
-
-    def scan_stream(self, source, max_bytes):
-        self.scan_count += 1
-        return {"result": "clean", "response": "stream: OK", "bytes_scanned": 10}
-
-    def version(self):
-        return "ClamAV test build"
-
-
-class UnavailableScanner:
-    def scan_stream(self, source, max_bytes):
-        raise OSError("private scanner detail")
-
-    def version(self):
-        return "ClamAV test build"
-
     def test_stale_scan_recovery_requeues_outbox_event(self):
         self.artifact.state = Artifact.State.SCANNING
         self.artifact.save(update_fields=["state", "updated_at"])
@@ -412,6 +394,26 @@ class UnavailableScanner:
         self.assertEqual(recovered, 1)
         self.assertEqual(self.artifact.state, Artifact.State.CLEAN)
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.COMPLETED)
+
+class FakeScanner:
+    scan_count = 0
+
+    def scan_stream(self, source, max_bytes):
+        self.scan_count += 1
+        return {"result": "clean", "response": "stream: OK", "bytes_scanned": 10}
+
+    def version(self):
+        return "ClamAV test build"
+
+
+class UnavailableScanner:
+    def scan_stream(self, source, max_bytes):
+        raise OSError("private scanner detail")
+
+    def version(self):
+        return "ClamAV test build"
+
+
 
 
 @skipUnless(connection.vendor == "postgresql", "PostgreSQL row-lock behavior only")
