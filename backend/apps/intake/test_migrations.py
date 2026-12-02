@@ -7,6 +7,7 @@ from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.loader import MigrationLoader
 from django.test import TestCase, TransactionTestCase
 
+from apps.audit.models import AuditEvent
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.organizations.models import Membership, Organization
 from .models import Artifact, ArtifactScanOutboxEvent
@@ -79,6 +80,15 @@ class IntakeOutboxBackfillMigrationTests(TestCase):
         self.assertEqual(failed_event.status, ArtifactScanOutboxEvent.Status.DEAD)
         self.assertEqual(
             failed_event.last_error, "failed_artifact_requires_operator"
+        )
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                target_type="artifact",
+                target_id=str(failed_artifact.pk),
+                event_type="artifact.scan.dead_lettered",
+                metadata__outbox_event_id=str(failed_event.pk),
+            ).count(),
+            1,
         )
         with self.assertRaises(IrreversibleError):
             migration.prevent_unsafe_reverse(migration_apps, schema_editor)
