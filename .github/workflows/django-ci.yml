@@ -2,7 +2,7 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings]
+    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings, fix/intake-storage-integrity-rearm]
   pull_request:
     branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol]
 
