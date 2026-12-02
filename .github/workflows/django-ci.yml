@@ -13,6 +13,7 @@ jobs:
       DJANGO_DEBUG: 'true'
       DJANGO_SECRET_KEY: ci-only-test-secret-not-for-deployment
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/sdix_ci
+      DATABASE_SSL_REQUIRE: 'false'
     services:
       postgres:
         image: postgres:16
