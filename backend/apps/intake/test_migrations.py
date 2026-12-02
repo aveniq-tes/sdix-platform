@@ -110,6 +110,7 @@ class IntakeOutboxBackfillMigrationTests(TestCase):
 class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
     """Exercise a populated 0004 -> 0006 upgrade on an isolated SQLite database."""
 
+    databases = "__all__"
     migrate_from = ("intake", "0004_artifact_scan_outbox")
     migrate_to = ("intake", "0006_intake_scan_outbox_backfill")
 
