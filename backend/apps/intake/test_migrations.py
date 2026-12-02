@@ -49,10 +49,10 @@ class IntakeOutboxBackfillMigrationTests(TestCase):
         )
 
         migration = import_module(
-            "apps.intake.migrations.0005_intake_scan_outbox_reliability"
+            "apps.intake.migrations.0006_intake_scan_outbox_backfill"
         )
         migration_apps = MigrationLoader(connection).project_state(
-            [("intake", "0005_intake_scan_outbox_reliability")]
+            [("intake", "0006_intake_scan_outbox_backfill")]
         ).apps
         schema_editor = SimpleNamespace(connection=connection)
         migration.backfill_quarantined_scan_events(migration_apps, schema_editor)
@@ -108,7 +108,7 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
     """Exercise the real 0004 -> 0005 database transition with historical models."""
 
     migrate_from = ("intake", "0004_artifact_scan_outbox")
-    migrate_to = ("intake", "0005_intake_scan_outbox_reliability")
+    migrate_to = ("intake", "0006_intake_scan_outbox_backfill")
 
     def setUp(self):
         super().setUp()
