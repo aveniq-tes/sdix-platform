@@ -46,6 +46,22 @@ def _clear_event_lease(event, clear_worker_start=False):
         event.worker_started_at = None
 
 
+def _record_dead_letter(event, artifact, reason):
+    record_event(
+        organization=artifact.dataset_version.dataset.organization,
+        actor=None,
+        event_type="artifact.scan.dead_lettered",
+        target_type="artifact",
+        target_id=artifact.pk,
+        metadata={
+            "reason": reason,
+            "worker_attempts": event.worker_attempts,
+            "delivery_attempts": event.delivery_attempts,
+            "broker_attempts": event.attempts,
+        },
+    )
+
+
 def _owns_event_lease(event, token, now):
     return (
         event is not None
@@ -170,6 +186,7 @@ def process_artifact(
                     "worker_started_at",
                 ]
             )
+            _record_dead_letter(event, artifact, "scan_attempts_exhausted")
             return artifact.state
 
         if artifact.state not in {Artifact.State.QUARANTINED, Artifact.State.FAILED}:
@@ -327,6 +344,8 @@ def process_artifact(
                         "worker_started_at",
                     ]
                 )
+                if event.status == ArtifactScanOutboxEvent.Status.DEAD:
+                    _record_dead_letter(event, artifact, "scan_attempts_exhausted")
         return Artifact.State.FAILED
 
 
@@ -428,6 +447,57 @@ def recover_stale_scans(stale_minutes=15, batch_size=100):
                     "lease_expires_at",
                     "worker_started_at",
                 ]
+            )
+            if event.status == ArtifactScanOutboxEvent.Status.DEAD:
+                _record_dead_letter(event, artifact, event.last_error)
+            recovered += 1
+
+    # Older deployments could have left an artifact in SCANNING before the
+    # outbox existed. Recover only rows older than the stale cutoff and only
+    # when no event exists; a live legacy worker therefore gets a grace period.
+    orphaned_scanning_ids = list(
+        Artifact.objects.filter(
+            state=Artifact.State.SCANNING,
+            updated_at__lte=cutoff,
+            scan_outbox_event__isnull=True,
+        )
+        .order_by("updated_at", "pk")
+        .values_list("pk", flat=True)[:max(1, min(int(batch_size), 1000))]
+    )
+    for artifact_id in orphaned_scanning_ids:
+        with transaction.atomic():
+            artifact = (
+                Artifact.objects.select_for_update()
+                .filter(
+                    pk=artifact_id,
+                    state=Artifact.State.SCANNING,
+                    updated_at__lte=cutoff,
+                    scan_outbox_event__isnull=True,
+                )
+                .first()
+            )
+            if artifact is None:
+                continue
+            artifact.state = Artifact.State.FAILED
+            artifact.scan_details = {"error_type": "legacy_stale_scan_recovery"}
+            artifact.save(update_fields=["state", "scan_details", "updated_at"])
+            event = ArtifactScanOutboxEvent.objects.create(
+                artifact=artifact,
+                worker_attempts=1,
+                next_attempt_at=timezone.now(),
+                last_error="legacy_stale_scan_recovered",
+            )
+            record_event(
+                organization=artifact.dataset_version.dataset.organization,
+                actor=None,
+                event_type="artifact.scan.failed",
+                target_type="artifact",
+                target_id=artifact.pk,
+                metadata={
+                    "status": "failed",
+                    "reason": "legacy_stale_scan_recovery",
+                    "outbox_event_id": str(event.pk),
+                },
             )
             recovered += 1
     return recovered
