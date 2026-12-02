@@ -1,8 +1,10 @@
 from importlib import import_module
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import connection, connections
 from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
@@ -106,20 +108,32 @@ class IntakeOutboxBackfillMigrationTests(TestCase):
         )
 
 class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
-    """Exercise the real 0004 -> 0005 database transition with historical models."""
+    """Exercise a populated 0004 -> 0006 upgrade on an isolated SQLite database."""
 
     migrate_from = ("intake", "0004_artifact_scan_outbox")
     migrate_to = ("intake", "0006_intake_scan_outbox_backfill")
 
     def setUp(self):
         super().setUp()
-        self.executor = MigrationLoader(connection)
-        self.latest_targets = self.executor.graph.leaf_nodes()
-        MigrationExecutor(connection).migrate([self.migrate_from])
+        self.alias = "intake_migration_executor_test"
+        self.tempdir = tempfile.TemporaryDirectory()
+        connections.databases[self.alias] = {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": str(Path(self.tempdir.name) / "migration.sqlite3"),
+            "OPTIONS": {},
+            "TIME_ZONE": None,
+            "CONN_HEALTH_CHECKS": False,
+            "CONN_MAX_AGE": 0,
+            "AUTOCOMMIT": True,
+            "ATOMIC_REQUESTS": False,
+        }
+        self.addCleanup(self.cleanup_database)
 
-        historical_apps = MigrationExecutor(connection).loader.project_state(
-            [self.migrate_from]
-        ).apps
+        migration_connection = connections[self.alias]
+        executor = MigrationExecutor(migration_connection)
+        executor.migrate([self.migrate_from])
+        historical_apps = executor.loader.project_state([self.migrate_from]).apps
+
         User = historical_apps.get_model("auth", "User")
         Organization = historical_apps.get_model("organizations", "Organization")
         Membership = historical_apps.get_model("organizations", "Membership")
@@ -128,26 +142,26 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
         Artifact = historical_apps.get_model("intake", "Artifact")
         Event = historical_apps.get_model("intake", "ArtifactScanOutboxEvent")
 
-        user = User.objects.create_user(
+        user = User.objects.db_manager(self.alias).create_user(
             username="migration-executor-owner", password="Strong-password-123"
         )
-        organization = Organization.objects.create(
+        organization = Organization.objects.using(self.alias).create(
             name="Migration Executor Lab", slug="migration-executor-lab"
         )
-        Membership.objects.create(
+        Membership.objects.using(self.alias).create(
             organization=organization, user=user, role="owner"
         )
-        dataset = Dataset.objects.create(
+        dataset = Dataset.objects.using(self.alias).create(
             organization=organization,
             name="Migration executor dataset",
             created_by=user,
         )
-        version = DatasetVersion.objects.create(
+        version = DatasetVersion.objects.using(self.alias).create(
             dataset=dataset,
             version_number=1,
             created_by=user,
         )
-        self.quarantined_id = Artifact.objects.create(
+        self.quarantined_id = Artifact.objects.using(self.alias).create(
             dataset_version=version,
             file="pending/executor-legacy.csv",
             original_filename="executor-legacy.csv",
@@ -156,7 +170,7 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
             byte_size=1,
             state="quarantined",
         ).pk
-        existing_id = Artifact.objects.create(
+        existing_id = Artifact.objects.using(self.alias).create(
             dataset_version=version,
             file="pending/executor-existing.csv",
             original_filename="executor-existing.csv",
@@ -166,29 +180,65 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
             state="quarantined",
         ).pk
         self.existing_artifact_id = existing_id
-        self.existing_event_id = Event.objects.create(
+        self.existing_event_id = Event.objects.using(self.alias).create(
             artifact_id=existing_id,
             status="pending",
         ).pk
+        failed_id = Artifact.objects.using(self.alias).create(
+            dataset_version=version,
+            file="pending/executor-failed.csv",
+            original_filename="executor-failed.csv",
+            detected_format="csv",
+            checksum_sha256="d" * 64,
+            byte_size=1,
+            state="failed",
+        ).pk
+        self.failed_event_id = Event.objects.using(self.alias).create(
+            artifact_id=failed_id,
+            status="pending",
+        ).pk
+        self.failed_artifact_id = failed_id
 
-    def tearDown(self):
-        MigrationExecutor(connection).migrate(self.latest_targets)
-        super().tearDown()
+    def cleanup_database(self):
+        if self.alias in connections.databases:
+            connections[self.alias].close()
+            del connections.databases[self.alias]
+        self.tempdir.cleanup()
 
     def test_populated_0004_database_upgrades_and_backfills_idempotently(self):
-        MigrationExecutor(connection).migrate([self.migrate_to])
-        current_apps = MigrationExecutor(connection).loader.project_state(
+        migration_connection = connections[self.alias]
+        MigrationExecutor(migration_connection).migrate([self.migrate_to])
+        current_apps = MigrationExecutor(migration_connection).loader.project_state(
             [self.migrate_to]
         ).apps
         Event = current_apps.get_model("intake", "ArtifactScanOutboxEvent")
+        AuditEventModel = current_apps.get_model("audit", "AuditEvent")
 
         self.assertEqual(
-            Event.objects.filter(artifact_id=self.quarantined_id).count(), 1
+            Event.objects.using(self.alias).filter(
+                artifact_id=self.quarantined_id
+            ).count(),
+            1,
         )
         self.assertEqual(
-            Event.objects.get(artifact_id=self.existing_artifact_id).pk,
+            Event.objects.using(self.alias).get(
+                artifact_id=self.existing_artifact_id
+            ).pk,
             self.existing_event_id,
         )
         self.assertEqual(
-            Event.objects.filter(artifact_id=self.existing_artifact_id).count(), 1
+            Event.objects.using(self.alias).filter(
+                artifact_id=self.existing_artifact_id
+            ).count(),
+            1,
+        )
+        failed_event = Event.objects.using(self.alias).get(pk=self.failed_event_id)
+        self.assertEqual(failed_event.status, "dead")
+        self.assertTrue(
+            AuditEventModel.objects.using(self.alias).filter(
+                target_type="artifact",
+                target_id=str(self.failed_artifact_id),
+                event_type="artifact.scan.dead_lettered",
+                metadata__outbox_event_id=str(self.failed_event_id),
+            ).exists()
         )
