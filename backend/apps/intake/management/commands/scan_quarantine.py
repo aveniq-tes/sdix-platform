@@ -472,11 +472,16 @@ def recover_stale_scans(stale_minutes=15, batch_size=100):
                     pk=artifact_id,
                     state=Artifact.State.SCANNING,
                     updated_at__lte=cutoff,
-                    scan_outbox_event__isnull=True,
                 )
                 .first()
             )
             if artifact is None:
+                continue
+            # Do not put the reverse one-to-one NULL predicate in the
+            # SELECT FOR UPDATE query: PostgreSQL cannot lock the nullable
+            # side of that outer join. The artifact row is locked first, then
+            # event existence is checked independently inside the transaction.
+            if ArtifactScanOutboxEvent.objects.filter(artifact_id=artifact_id).exists():
                 continue
             artifact.state = Artifact.State.FAILED
             artifact.scan_details = {"error_type": "legacy_stale_scan_recovery"}
