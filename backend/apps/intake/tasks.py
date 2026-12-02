@@ -6,6 +6,7 @@ from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
 
+from apps.audit.services import record_event
 from apps.intake.models import ArtifactScanOutboxEvent
 from apps.intake.management.commands.scan_quarantine import (
     process_artifact,
@@ -136,6 +137,19 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
                         "next_attempt_at",
                     ]
                 )
+                if event.status == ArtifactScanOutboxEvent.Status.DEAD:
+                    artifact = event.artifact
+                    record_event(
+                        organization=artifact.dataset_version.dataset.organization,
+                        actor=None,
+                        event_type="artifact.scan.dead_lettered",
+                        target_type="artifact",
+                        target_id=artifact.pk,
+                        metadata={
+                            "reason": "broker_dispatch_failed",
+                            "broker_attempts": event.attempts,
+                        },
+                    )
         else:
             published += 1
 
