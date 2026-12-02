@@ -179,5 +179,5 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
             self.existing_event_id,
         )
         self.assertEqual(
-            Event.objects.filter(artifact_id=self.existing_event_id).count(), 1
+            Event.objects.filter(artifact_id=self.existing_artifact_id).count(), 1
         )
