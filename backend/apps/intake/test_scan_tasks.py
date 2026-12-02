@@ -230,6 +230,14 @@ class QuarantineScanOutboxTests(TestCase):
         self.assertEqual(self.artifact.state, Artifact.State.FAILED)
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
         self.assertEqual(self.event.worker_attempts, 3)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="artifact",
+                target_id=str(self.artifact.pk),
+                event_type="artifact.scan.dead_lettered",
+                metadata__reason="scan_attempts_exhausted",
+            ).exists()
+        )
 
     def test_expired_published_event_that_never_started_is_requeued(self):
         self.event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
@@ -266,6 +274,14 @@ class QuarantineScanOutboxTests(TestCase):
         self.assertEqual(self.artifact.state, Artifact.State.QUARANTINED)
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
         self.assertEqual(self.event.delivery_attempts, 3)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="artifact",
+                target_id=str(self.artifact.pk),
+                event_type="artifact.scan.dead_lettered",
+                metadata__reason="worker_start_attempts_exhausted",
+            ).exists()
+        )
 
     def test_stale_worker_cannot_overwrite_a_recovered_scan(self):
         self.publish_event()
