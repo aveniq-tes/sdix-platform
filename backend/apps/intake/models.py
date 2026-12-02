@@ -124,6 +124,7 @@ class ArtifactScanOutboxEvent(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         PUBLISHED = "published", "Published"
+        COMPLETED = "completed", "Completed"
         DEAD = "dead", "Dead letter"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -138,8 +139,13 @@ class ArtifactScanOutboxEvent(models.Model):
         default=Status.PENDING,
     )
     attempts = models.PositiveSmallIntegerField(default=0)
+    worker_attempts = models.PositiveSmallIntegerField(default=0)
+    delivery_attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField(default=timezone.now)
     published_at = models.DateTimeField(null=True, blank=True)
+    worker_started_at = models.DateTimeField(null=True, blank=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    lease_token = models.UUIDField(null=True, blank=True)
     last_error = models.CharField(max_length=240, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -149,5 +155,9 @@ class ArtifactScanOutboxEvent(models.Model):
             models.Index(
                 fields=["status", "next_attempt_at", "created_at"],
                 name="intake_scan_outbox_due_idx",
-            )
+            ),
+            models.Index(
+                fields=["status", "lease_expires_at"],
+                name="intake_scan_lease_due_idx",
+            ),
         ]

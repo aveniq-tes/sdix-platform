@@ -243,16 +243,18 @@ CELERY_TASK_SOFT_TIME_LIMIT = int(os.getenv("SDIX_CELERY_TASK_SOFT_TIME_LIMIT", 
 CELERY_TASK_TIME_LIMIT = int(os.getenv("SDIX_CELERY_TASK_TIME_LIMIT", "300"))
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
-# Inspection jobs use an explicit queue so worker capacity can be scaled separately.
+# Long-running inspection and malware scan jobs use explicit queues.
 CELERY_TASK_ROUTES = {
     "sdix.inspection.execute": {"queue": "inspections"},
     "sdix.worker.healthcheck": {"queue": "inspections"},
     "sdix.inspection.recover_stale": {"queue": "inspections"},
     "sdix.inspection.dispatch_outbox": {"queue": "inspections"},
+    "sdix.intake.scan_artifact": {"queue": "scanning"},
+    "sdix.intake.dispatch_scan_outbox": {"queue": "inspections"},
+    "sdix.intake.recover_stale_scans": {"queue": "inspections"},
 }
 
-# Recheck abandoned running inspections once per minute. The recovery task
-# only re-dispatches jobs whose 10-minute execution lease has expired.
+# Dispatch durable jobs every 15 seconds and recover expired execution leases.
 CELERY_BEAT_SCHEDULE = {
     "recover-stale-inspections-every-minute": {
         "task": "sdix.inspection.recover_stale",
@@ -261,5 +263,13 @@ CELERY_BEAT_SCHEDULE = {
     "dispatch-inspection-outbox-every-15-seconds": {
         "task": "sdix.inspection.dispatch_outbox",
         "schedule": 15.0,
+    },
+    "dispatch-intake-scan-outbox-every-15-seconds": {
+        "task": "sdix.intake.dispatch_scan_outbox",
+        "schedule": 15.0,
+    },
+    "recover-stale-intake-scans-every-minute": {
+        "task": "sdix.intake.recover_stale_scans",
+        "schedule": 60.0,
     },
 }

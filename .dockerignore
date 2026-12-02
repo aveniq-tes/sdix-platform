@@ -1,0 +1,11 @@
+.git
+.venv
+__pycache__
+*.py[cod]
+.env
+*.env
+private_uploads
+backend/db.sqlite3
+backend/staticfiles
+*.sqlite3
+*.db
