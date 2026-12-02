@@ -11,6 +11,7 @@ from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.audit.models import AuditEvent
 from apps.datasets.models import Dataset
 from apps.organizations.models import Membership, Organization
 from .models import Artifact, ArtifactScanOutboxEvent
@@ -293,6 +294,53 @@ class QuarantineScanOutboxTests(TestCase):
         self.assertEqual(result, Artifact.State.FAILED)
         self.assertEqual(self.artifact.state, Artifact.State.FAILED)
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
+
+
+    def test_orphaned_legacy_scanning_artifact_is_recovered_and_audited(self):
+        self.event.delete()
+        Artifact.objects.filter(pk=self.artifact.pk).update(
+            state=Artifact.State.SCANNING,
+            updated_at=timezone.now() - timedelta(minutes=20),
+        )
+
+        recovered = recover_stale_scans(stale_minutes=15)
+
+        self.artifact.refresh_from_db()
+        event = ArtifactScanOutboxEvent.objects.get(artifact=self.artifact)
+        self.assertEqual(recovered, 1)
+        self.assertEqual(self.artifact.state, Artifact.State.FAILED)
+        self.assertEqual(event.status, ArtifactScanOutboxEvent.Status.PENDING)
+        self.assertEqual(event.worker_attempts, 1)
+        self.assertEqual(event.last_error, "legacy_stale_scan_recovered")
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="artifact",
+                target_id=str(self.artifact.pk),
+                event_type="artifact.scan.failed",
+                metadata__reason="legacy_stale_scan_recovery",
+            ).exists()
+        )
+
+    def test_broker_dead_letter_is_audited(self):
+        self.event.attempts = 11
+        self.event.save(update_fields=["attempts"])
+        with patch(
+            "apps.intake.tasks.scan_quarantine_artifact_task.apply_async",
+            side_effect=RuntimeError("private broker detail"),
+        ):
+            result = dispatch_quarantine_scan_outbox_task()
+
+        self.event.refresh_from_db()
+        self.assertEqual(result["dead"], 1)
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="artifact",
+                target_id=str(self.artifact.pk),
+                event_type="artifact.scan.dead_lettered",
+                metadata__reason="broker_dispatch_failed",
+            ).exists()
+        )
 
 
 class FakeScanner:
