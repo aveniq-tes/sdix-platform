@@ -1,6 +1,6 @@
 # Background task infrastructure
 
-SDIX uses Celery workers for long-running tasks, with Redis as the broker. Dataset inspection runs asynchronously instead of holding an HTTP request open.
+SDIX uses Celery workers for long-running tasks, with Redis as the broker. Dataset inspection and malware scanning run asynchronously instead of holding an HTTP request open.
 
 ## Local Redis
 
@@ -14,17 +14,50 @@ Check connectivity:
 
 Expected response: `PONG`.
 
+## Intake scan workers and Beat
+
+Run these commands from `backend/` after installing the repository's `requirements.txt` and configuring the same production environment for every process:
+
+    celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q inspections
+    celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q scanning
+    celery -A config.celery:app beat --loglevel=INFO
+
+The `inspections` worker is also the operational worker for intake outbox dispatch and stale-scan recovery. Scan execution is routed only to `scanning`, which must have at least one live worker. Beat publishes intake dispatch every 15 seconds and lease recovery every 60 seconds. Run Beat once per deployment; multiple Beat instances can duplicate schedule publications.
+
+The default root Compose profile still starts only Redis and ClamAV. To build and run the actual workers and Beat, configure `DATABASE_URL` (PostgreSQL), `DJANGO_SECRET_KEY`, and matching `SDIX_CONTAINER_UID`/`SDIX_CONTAINER_GID` values in the root `.env`, then run from the repository root:
+
+    docker compose --profile workers up -d --build celery-operations-worker celery-scanning-worker celery-beat
+
+The Compose services fail at startup unless `DATABASE_URL` uses PostgreSQL. They share the `./private_uploads` bind mount with a host-run API using the default storage root; if the API runs elsewhere, mount the same private storage into all processes and use matching filesystem permissions. Production object storage must likewise be the same private backend for API and scan workers. `backend/Dockerfile` supplies the Celery runtime, and `.dockerignore` excludes local secrets, database files, and private uploads from the image build context.
+
+The scan start lease is 15 minutes and the worker execution lease is ten minutes, above the configured five-minute Celery hard task limit. The outbox distinguishes broker publication failures (up to 12 attempts) from never-started deliveries and worker executions (up to three attempts each). Exhausted events remain as dead letters; a failed artifact is not retried from historical backfill, and an operator-initiated retry must use `python manage.py scan_quarantine --retry-failed`.
+
+## Legacy private-storage keys
+
+Migration `0003` changed the upload path for new artifacts but did not move existing objects. A database reference that still begins with `pending/` remains readable through the configured private storage backend; no public URL or alternate storage root is introduced. Use the staged management command before planning cleanup:
+
+    python manage.py migrate_legacy_artifact_storage --database default
+    python manage.py migrate_legacy_artifact_storage --database default --execute --batch-size 100
+
+The first invocation is a dry run. Execution copies each object to a deterministic tenant/dataset/version/artifact key derived from database relationships, streams a size and SHA-256 verification, and only then updates the database reference. The legacy object is intentionally retained, including across interrupted and repeated runs. Review aggregate command results and database references after completion; preserve a storage/database backup and observe the applicable retention period before any separate, approved cleanup. The command never deletes legacy objects.
+
+## Intake migration rollback safety
+
+Migrations `0005_intake_scan_outbox_reliability` and `0006_intake_scan_outbox_backfill` are intentionally irreversible through Django's normal migration command because reversing them would destroy durable delivery attempts, leases, or backfilled operational state. Before any application rollback, pause Beat and intake workers, drain or account for queued/in-flight scan messages, and take a protected database snapshot that includes `intake_artifactscanoutboxevent` rows and artifact states; preserve broker state separately because a database snapshot does not contain queued Celery messages.
+
+Prefer an application-code rollback while leaving the database at `0006`; do not run `migrate intake 0004` or fake the migration. Keep intake dispatch disabled while running an older application version because it does not understand lease fencing. To resume, deploy the current compatible code, leave the schema at `0006`, let the scheduled recovery reconcile expired published events, then start the `inspections` and `scanning` workers before re-enabling Beat. If an operator bypasses the reversal guard and removes the schema, no automatic restore of broker/outbox state is provided; restore the protected database snapshot and reconcile queued work under a reviewed recovery procedure before restarting workers.
+
 ## Start an inspection worker
 
-From the repository root, after installing `requirements.txt` and configuring the development environment:
+From `backend/`, after installing `requirements.txt` at the repository root and configuring the development environment:
 
     celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q inspections
 
-The worker consumes the dedicated `inspections` queue. The health-check, outbox dispatcher, and recovery tasks are routed to the same queue. Start Celery Beat separately:
+The worker consumes the dedicated `inspections` queue. The inspection health-check, inspection outbox dispatcher/recovery, and intake outbox dispatcher/recovery tasks are routed to the same operational queue. Start Celery Beat separately:
 
     celery -A config.celery:app beat --loglevel=INFO
 
-Both processes are required. Beat schedules outbox dispatch every 15 seconds and stale-job recovery every 60 seconds.
+Both processes are required for inspection dispatch and recovery; intake additionally requires the dedicated `scanning` worker described above. Beat schedules both outboxes every 15 seconds and both recovery tasks every 60 seconds.
 
 ## Inspection lifecycle and recovery
 

@@ -23,6 +23,10 @@ Start with CSV, JSON, and UTF-8 plain text only. Archives, executable formats, o
 - Files are not downloadable through an API until a separate authorization and release policy exists.
 - Production must use private object storage with encryption, tenant-scoped credentials, and lifecycle controls; local filesystem storage is for development only.
 
+### Legacy private-storage keys
+
+Migration `0003_tenant_scoped_private_storage` changes the key used for new uploads but does not copy existing `pending/` objects. Existing database references continue to open through the configured private storage backend until the operator runs `migrate_legacy_artifact_storage`; the command derives the tenant-scoped destination only from database relationships, verifies byte size and SHA-256, and updates the reference after verification. It defaults to dry-run and never deletes the source. Retain legacy objects until all references are migrated, a protected backup is verified, and the applicable retention/cleanup approval is complete; cleanup is a separate operational action.
+
 ## Lifecycle
 1. Authenticate caller and verify active organisation membership.
 2. Reject auditor role for write actions.
@@ -38,7 +42,7 @@ Start with CSV, JSON, and UTF-8 plain text only. Archives, executable formats, o
 - scanning: worker has claimed processing.
 - clean: scanner completed without detected threats; this is not a legal/quality approval.
 - rejected: policy or scanner rejected content.
-- failed: processing failed; retry may be permitted.
+- failed: processing failed; automatic worker retries are bounded to three attempts, with an explicit operator retry available after dead-letter review.
 
 ## Security controls
 - Random storage keys; no path traversal.
@@ -55,4 +59,4 @@ The first intake iteration does not guarantee malware-free content, validate sci
 
 
 ## Implementation status
-The current endpoint accepts CSV, JSON, and TXT into private local quarantine and records an immutable dataset version plus Artifact metadata. The ClamAV adapter uses the INSTREAM protocol, fails closed on unavailable/empty/error responses, and supports a management worker that records clean/rejected/failed outcomes. Stale scanning records can be recovered. The default limit is 20 MiB. A ClamAV stream-protocol adapter and management worker are implemented; scanner availability, protocol result, and scan outcome remain fail-closed. A default 20 MiB cap stays below ClamAV's common 25 MB stream limit. A server-side 25 MiB default limit is configurable. Validation is intentionally shallow: JSON is parsed within the size cap; CSV checks a UTF-8 sample and first row; TXT is UTF-8 checked. Intake success means only that the file passed the limited acceptance checks and was stored; no malware scan or content quality approval has occurred. No artifact download endpoint exists. Local storage is ephemeral/development-only; production object storage and scanner worker remain outstanding.
+The endpoint accepts CSV, JSON, and TXT into private quarantine and records an immutable dataset version plus Artifact metadata. The ClamAV adapter uses the INSTREAM protocol and fails closed on unavailable, empty, or error responses. Scan requests are persisted in a transactional outbox; Celery dispatch and lease recovery require the `inspections` operational worker, a dedicated `scanning` worker, and Beat. The outbox uses bounded broker, delivery, and worker retries with stale-task fencing; dead-letter events require operator review. Intake success means only that the file passed limited acceptance checks and was stored; scanner clearance is not human approval or content-quality approval. No artifact download endpoint exists. Local storage is development-only; production must provide shared private storage, PostgreSQL, Redis, ClamAV, and the documented worker/Beat processes.

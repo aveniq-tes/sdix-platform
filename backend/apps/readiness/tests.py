@@ -26,7 +26,23 @@ class EngineTests(TestCase):
   GrantEvent.objects.create(grant=grant,event_type="approved",actor=approver,reason="Reviewed test grant")
   return grant
  def artifact(self,state="clean",scan="clean"):
-  return Artifact.objects.create(dataset_version=self.version,file="test.csv",original_filename="test.csv",detected_format="csv",checksum_sha256="b"*64,byte_size=10,state=state,scan_details={"result":scan})
+  artifact=Artifact.objects.create(
+   dataset_version=self.version,file="test.csv",original_filename="test.csv",
+   detected_format="csv",checksum_sha256="b"*64,byte_size=10,
+   state=Artifact.State.QUARANTINED,scan_details={"result":scan}
+  )
+  if state == Artifact.State.CLEAN:
+   artifact.state=Artifact.State.SCANNING
+   artifact.save(update_fields=["state","updated_at"])
+   artifact.scanner_name="test-scanner"
+   artifact.scanner_version="1.0"
+   artifact.scan_details={"result":"clean"}
+   artifact.state=Artifact.State.CLEAN
+   artifact.save(update_fields=["state","scanner_name","scanner_version","scan_details","updated_at"])
+  elif state != Artifact.State.QUARANTINED:
+   artifact.state=state
+   artifact.save(update_fields=["state","updated_at"])
+  return artifact
  def completed_run(self,artifact):
   r=InspectionRun.objects.create(organization=self.org,dataset_version=self.version,artifact=artifact,requested_by=self.user)
   r.state="running";r.save(update_fields=["state"])

@@ -1,32 +1,49 @@
+import uuid
+
 from datetime import timedelta
 
 from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
 
+from apps.audit.services import record_event
 from apps.intake.models import ArtifactScanOutboxEvent
 from apps.intake.management.commands.scan_quarantine import (
     process_artifact,
     recover_stale_scans,
 )
+from apps.intake.scan_policy import (
+    BROKER_MAX_ATTEMPTS,
+    PUBLISHED_START_LEASE,
+    RETRY_BASE_DELAY_SECONDS,
+    RETRY_MAX_DELAY_SECONDS,
+)
 
-OUTBOX_MAX_ATTEMPTS = 12
-OUTBOX_BASE_DELAY_SECONDS = 15
-OUTBOX_MAX_DELAY_SECONDS = 15 * 60
+
+def _retry_delay(attempt):
+    return min(
+        RETRY_BASE_DELAY_SECONDS * (2 ** max(0, attempt - 1)),
+        RETRY_MAX_DELAY_SECONDS,
+    )
 
 
 @shared_task(
     name="sdix.intake.scan_artifact",
     acks_late=True,
 )
-def scan_quarantine_artifact_task(artifact_id):
-    """Scan one quarantined artifact; the state lock makes delivery idempotent."""
-    return process_artifact(artifact_id)
+def scan_quarantine_artifact_task(artifact_id, event_id=None, lease_token=None):
+    """Scan only the delivery generation that currently owns the artifact lease."""
+    if not event_id or not lease_token:
+        return None
+    return process_artifact(
+        artifact_id, event_id=event_id, lease_token=lease_token
+    )
 
 
 @shared_task(name="sdix.intake.dispatch_scan_outbox")
 def dispatch_quarantine_scan_outbox_task(batch_size=100):
-    """Publish durable malware-scan requests with bounded broker retry."""
+    """Reserve, publish and lease durable malware-scan requests."""
+    batch_size = max(1, min(int(batch_size), 1000))
     now = timezone.now()
     event_ids = list(
         ArtifactScanOutboxEvent.objects.filter(
@@ -53,38 +70,88 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
             if event is None:
                 continue
 
-            try:
-                scan_quarantine_artifact_task.apply_async(
-                    args=[str(event.artifact_id)],
-                    queue="scanning",
-                    task_id=f"artifact-scan-outbox-{event.pk}",
+            delivery_token = uuid.uuid4()
+            reserved_at = timezone.now()
+            event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
+            event.published_at = reserved_at
+            event.lease_token = delivery_token
+            event.lease_expires_at = reserved_at + PUBLISHED_START_LEASE
+            event.worker_started_at = None
+            event.last_error = ""
+            event.save(
+                update_fields=[
+                    "status",
+                    "published_at",
+                    "lease_token",
+                    "lease_expires_at",
+                    "worker_started_at",
+                    "last_error",
+                ]
+            )
+            artifact_id = event.artifact_id
+            task_id = f"artifact-scan-outbox-{event.pk}-{delivery_token.hex}"
+
+        try:
+            scan_quarantine_artifact_task.apply_async(
+                args=[str(artifact_id), str(event_id), str(delivery_token)],
+                queue="scanning",
+                task_id=task_id,
+            )
+        except Exception:
+            with transaction.atomic():
+                event = (
+                    ArtifactScanOutboxEvent.objects.select_for_update()
+                    .filter(
+                        pk=event_id,
+                        status=ArtifactScanOutboxEvent.Status.PUBLISHED,
+                        lease_token=delivery_token,
+                        worker_started_at__isnull=True,
+                    )
+                    .first()
                 )
-            except Exception as exc:
+                if event is None:
+                    continue
+
                 event.attempts += 1
-                event.last_error = (
-                    str(exc)[:240]
-                    if isinstance(exc, (ValueError, KeyError))
-                    else "broker_dispatch_failed"
-                )
-                if event.attempts >= OUTBOX_MAX_ATTEMPTS:
+                event.last_error = "broker_dispatch_failed"
+                event.lease_token = None
+                event.lease_expires_at = None
+                event.worker_started_at = None
+                if event.attempts >= BROKER_MAX_ATTEMPTS:
                     event.status = ArtifactScanOutboxEvent.Status.DEAD
                     dead += 1
                 else:
-                    delay = min(
-                        OUTBOX_BASE_DELAY_SECONDS * (2 ** (event.attempts - 1)),
-                        OUTBOX_MAX_DELAY_SECONDS,
+                    event.status = ArtifactScanOutboxEvent.Status.PENDING
+                    event.next_attempt_at = timezone.now() + timedelta(
+                        seconds=_retry_delay(event.attempts)
                     )
-                    event.next_attempt_at = timezone.now() + timedelta(seconds=delay)
                     retried += 1
-                event.save(update_fields=[
-                    "attempts", "last_error", "status", "next_attempt_at"
-                ])
-            else:
-                event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
-                event.published_at = timezone.now()
-                event.last_error = ""
-                event.save(update_fields=["status", "published_at", "last_error"])
-                published += 1
+                event.save(
+                    update_fields=[
+                        "attempts",
+                        "last_error",
+                        "lease_token",
+                        "lease_expires_at",
+                        "worker_started_at",
+                        "status",
+                        "next_attempt_at",
+                    ]
+                )
+                if event.status == ArtifactScanOutboxEvent.Status.DEAD:
+                    artifact = event.artifact
+                    record_event(
+                        organization=artifact.dataset_version.dataset.organization,
+                        actor=None,
+                        event_type="artifact.scan.dead_lettered",
+                        target_type="artifact",
+                        target_id=artifact.pk,
+                        metadata={
+                            "reason": "broker_dispatch_failed",
+                            "broker_attempts": event.attempts,
+                        },
+                    )
+        else:
+            published += 1
 
     return {"published": published, "retried": retried, "dead": dead}
 

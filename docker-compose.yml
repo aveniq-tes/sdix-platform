@@ -1,3 +1,30 @@
+x-celery-runtime: &celery-runtime
+  image: sdix-platform-worker:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  profiles: ["workers"]
+  restart: unless-stopped
+  init: true
+  user: "${SDIX_CONTAINER_UID:-1000}:${SDIX_CONTAINER_GID:-1000}"
+  environment:
+    DJANGO_DEBUG: "false"
+    DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:-}"
+    DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-localhost}"
+    DATABASE_URL: "${DATABASE_URL:-}"
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND: redis://redis:6379/2
+    SDIX_CLAMAV_HOST: clamav
+    SDIX_PRIVATE_UPLOAD_ROOT: /app/private_uploads
+  volumes:
+    - ./private_uploads:/app/private_uploads
+  depends_on:
+    redis:
+      condition: service_healthy
+    clamav:
+      condition: service_healthy
+
 services:
   clamav:
     image: clamav/clamav:stable
@@ -23,6 +50,27 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+
+  celery-operations-worker:
+    <<: *celery-runtime
+    entrypoint: ["/bin/sh", "-ec"]
+    command: >-
+      case "$$DATABASE_URL" in postgres://*|postgresql://*) ;; *) echo "A PostgreSQL DATABASE_URL is required for Celery workers." >&2; exit 1 ;; esac;
+      exec celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q inspections
+
+  celery-scanning-worker:
+    <<: *celery-runtime
+    entrypoint: ["/bin/sh", "-ec"]
+    command: >-
+      case "$$DATABASE_URL" in postgres://*|postgresql://*) ;; *) echo "A PostgreSQL DATABASE_URL is required for Celery workers." >&2; exit 1 ;; esac;
+      exec celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q scanning
+
+  celery-beat:
+    <<: *celery-runtime
+    entrypoint: ["/bin/sh", "-ec"]
+    command: >-
+      case "$$DATABASE_URL" in postgres://*|postgresql://*) ;; *) echo "A PostgreSQL DATABASE_URL is required for Celery Beat." >&2; exit 1 ;; esac;
+      exec celery -A config.celery:app beat --loglevel=INFO --schedule=/tmp/celerybeat-schedule
 
 volumes:
   sdix-redis-data:

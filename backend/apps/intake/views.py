@@ -13,7 +13,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.organizations.models import Membership
 from apps.audit.services import record_event
-from .models import Artifact
+from .models import Artifact, ArtifactScanOutboxEvent
 from .validation import hash_upload, validate_upload
 from apps.authn.models import APIKey
 
@@ -82,6 +82,7 @@ class DatasetUploadView(APIView):
         try:
             artifact.file.save(f'{uuid.uuid4().hex}{suffix}', upload, save=False)
             artifact.save()
+            ArtifactScanOutboxEvent.objects.create(artifact=artifact)
             record_event(
                 organization=dataset.organization,
                 actor=request.user,
@@ -106,7 +107,7 @@ class DatasetUploadView(APIView):
                 'sha256': checksum,
                 'size_bytes': size,
                 'state': artifact.state,
-                'message': 'Stored in private quarantine. No scan or approval has been performed.',
+                'message': 'Stored in private quarantine and queued for malware scanning. Human approval is still required.',
             },
             status=status.HTTP_201_CREATED,
         )
