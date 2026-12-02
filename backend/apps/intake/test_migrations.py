@@ -120,12 +120,23 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
         connections.databases[self.alias] = {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": str(Path(self.tempdir.name) / "migration.sqlite3"),
+            "USER": "",
+            "PASSWORD": "",
+            "HOST": "",
+            "PORT": "",
             "OPTIONS": {},
             "TIME_ZONE": None,
             "CONN_HEALTH_CHECKS": False,
             "CONN_MAX_AGE": 0,
             "AUTOCOMMIT": True,
             "ATOMIC_REQUESTS": False,
+            "TEST": {
+                "CHARSET": None,
+                "COLLATION": None,
+                "MIGRATE": True,
+                "MIRROR": None,
+                "NAME": None,
+            },
         }
         self.addCleanup(self.cleanup_database)
 
