@@ -38,10 +38,29 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Django system check
         run: python backend/manage.py check
+      - name: Verify PostgreSQL test backend
+        run: >-
+          python backend/manage.py shell -c
+          "from django.db import connection; assert connection.vendor == 'postgresql',
+          f'Expected PostgreSQL for concurrency tests, got {connection.vendor}'"
       - name: Migration drift check
         run: python backend/manage.py makemigrations --check --dry-run
       - name: Apply migrations
         run: python backend/manage.py migrate --noinput
+      - name: Run PostgreSQL concurrency regressions
+        run: |
+          set -o pipefail
+          python backend/manage.py test apps.intake.test_scan_tasks.PostgreSQLDispatchConcurrencyTests -v 2 2>&1 | tee /tmp/sdix-postgres-concurrency.log
+          if grep -Eq 'skipped=[1-9][0-9]*' /tmp/sdix-postgres-concurrency.log; then
+            echo '::error::PostgreSQL concurrency tests were skipped.'
+            exit 1
+          fi
+          for test_name in test_concurrent_dispatchers_publish_a_reserved_event_once test_dispatcher_does_not_lock_the_artifact_row test_worker_rechecks_lease_after_waiting_for_outbox_lock test_concurrent_dead_event_rearms_are_serialized test_rearm_racing_with_active_scan_and_stale_recovery_is_fenced; do
+            if ! grep -Fq "$test_name" /tmp/sdix-postgres-concurrency.log; then
+              echo "::error::Expected PostgreSQL regression test did not execute: $test_name"
+              exit 1
+            fi
+          done
       - name: Run tests
         run: |
           set -o pipefail

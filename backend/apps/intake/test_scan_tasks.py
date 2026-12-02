@@ -1,3 +1,4 @@
+import time
 from datetime import timedelta
 from threading import Barrier, Event, Lock, Thread
 from unittest import skipUnless
@@ -8,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -26,6 +27,7 @@ from .management.commands.scan_quarantine import (
     rearm_dead_event,
     recover_stale_scans,
 )
+from .scan_policy import WORKER_MAX_ATTEMPTS
 
 User = get_user_model()
 
@@ -654,6 +656,125 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
         self.assertEqual(second_result["published"], 0)
         self.assertEqual(publish.call_count, 1)
 
+    def test_dispatcher_does_not_lock_the_artifact_row(self):
+        artifact_locked = Event()
+        release_artifact = Event()
+        dispatch_finished = Event()
+        errors = []
+
+        def hold_artifact_lock():
+            close_old_connections()
+            try:
+                with transaction.atomic():
+                    Artifact.objects.select_for_update().get(pk=self.artifact.pk)
+                    artifact_locked.set()
+                    if not release_artifact.wait(timeout=10):
+                        raise AssertionError("Artifact lock holder was not released.")
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                close_old_connections()
+
+        def dispatch():
+            close_old_connections()
+            try:
+                with patch(
+                    "apps.intake.tasks.scan_quarantine_artifact_task.apply_async"
+                ):
+                    dispatch_quarantine_scan_outbox_task()
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                dispatch_finished.set()
+                close_old_connections()
+
+        lock_holder = Thread(target=hold_artifact_lock)
+        lock_holder.start()
+        self.assertTrue(artifact_locked.wait(timeout=5))
+        dispatcher = Thread(target=dispatch)
+        dispatcher.start()
+        try:
+            self.assertTrue(
+                dispatch_finished.wait(timeout=3),
+                "Dispatcher waited on the artifact row while reserving its outbox event.",
+            )
+        finally:
+            release_artifact.set()
+            lock_holder.join(timeout=10)
+            dispatcher.join(timeout=10)
+
+        self.assertFalse(lock_holder.is_alive())
+        self.assertFalse(dispatcher.is_alive())
+        self.assertEqual(errors, [])
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PUBLISHED)
+
+    def test_worker_rechecks_lease_after_waiting_for_outbox_lock(self):
+        token = uuid4()
+        lease_expires_at = timezone.now() + timedelta(seconds=2)
+        self.event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
+        self.event.lease_token = token
+        self.event.lease_expires_at = lease_expires_at
+        self.event.save(
+            update_fields=["status", "lease_token", "lease_expires_at"]
+        )
+
+        select_started = Event()
+        worker_result = []
+        worker_errors = []
+        scans = []
+
+        class CountingScanner:
+            def scan_stream(self, source, max_bytes):
+                scans.append(True)
+                return {"result": "clean", "response": "stream: OK", "bytes_scanned": 10}
+
+            def version(self):
+                return "ClamAV test build"
+
+        def observe_select_for_update(execute, sql, params, many, context):
+            sql_upper = sql.upper()
+            if (
+                "FOR UPDATE" in sql_upper
+                and ArtifactScanOutboxEvent._meta.db_table.upper() in sql_upper
+            ):
+                select_started.set()
+            return execute(sql, params, many, context)
+
+        def run_worker():
+            close_old_connections()
+            try:
+                with connection.execute_wrapper(observe_select_for_update):
+                    worker_result.append(
+                        process_artifact(
+                            str(self.artifact.pk),
+                            scanner=CountingScanner(),
+                            event_id=str(self.event.pk),
+                            lease_token=str(token),
+                        )
+                    )
+            except Exception as exc:
+                worker_errors.append(exc)
+            finally:
+                close_old_connections()
+
+        worker = Thread(target=run_worker)
+        with transaction.atomic():
+            ArtifactScanOutboxEvent.objects.select_for_update().get(pk=self.event.pk)
+            worker.start()
+            self.assertTrue(select_started.wait(timeout=5))
+            time.sleep(max(0, (lease_expires_at - timezone.now()).total_seconds()) + 0.1)
+
+        worker.join(timeout=10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(worker_errors, [])
+        self.assertEqual(worker_result, [Artifact.State.QUARANTINED])
+        self.assertEqual(scans, [])
+        self.artifact.refresh_from_db()
+        self.event.refresh_from_db()
+        self.assertEqual(self.artifact.state, Artifact.State.QUARANTINED)
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PUBLISHED)
+
     def test_concurrent_dead_event_rearms_are_serialized(self):
         self.event.status = ArtifactScanOutboxEvent.Status.DEAD
         self.event.attempts = 12
@@ -703,3 +824,134 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             ).count(),
             1,
         )
+
+    def test_rearm_racing_with_active_scan_and_stale_recovery_is_fenced(self):
+        token = uuid4()
+        self.event.status = ArtifactScanOutboxEvent.Status.PUBLISHED
+        self.event.lease_token = token
+        self.event.lease_expires_at = timezone.now() + timedelta(minutes=5)
+        self.event.worker_started_at = None
+        self.event.worker_attempts = WORKER_MAX_ATTEMPTS - 1
+        self.event.save(
+            update_fields=[
+                "status",
+                "lease_token",
+                "lease_expires_at",
+                "worker_started_at",
+                "worker_attempts",
+            ]
+        )
+
+        scan_entered = Event()
+        release_scan = Event()
+        worker_result = []
+        worker_errors = []
+
+        class BlockingScanner:
+            def scan_stream(self, source, max_bytes):
+                scan_entered.set()
+                if not release_scan.wait(timeout=10):
+                    raise AssertionError("Blocked scan was not released.")
+                return {"result": "clean", "response": "stream: OK", "bytes_scanned": 10}
+
+            def version(self):
+                return "ClamAV test build"
+
+        def run_scan():
+            close_old_connections()
+            try:
+                worker_result.append(
+                    process_artifact(
+                        str(self.artifact.pk),
+                        scanner=BlockingScanner(),
+                        event_id=str(self.event.pk),
+                        lease_token=str(token),
+                    )
+                )
+            except Exception as exc:
+                worker_errors.append(exc)
+            finally:
+                close_old_connections()
+
+        worker = Thread(target=run_scan)
+        worker.start()
+        self.assertTrue(scan_entered.wait(timeout=5))
+
+        # Simulate the worker lease expiring while the scanner is still running.
+        ArtifactScanOutboxEvent.objects.filter(pk=self.event.pk).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        start = Barrier(3)
+        outcomes = {}
+        errors = []
+
+        def run_recovery():
+            close_old_connections()
+            try:
+                start.wait(timeout=10)
+                outcomes["recovery"] = recover_stale_scans()
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                close_old_connections()
+
+        def run_rearm():
+            close_old_connections()
+            try:
+                start.wait(timeout=10)
+                rearm_dead_event(
+                    self.event.pk,
+                    self.user.username,
+                    "Reviewed stale scan dead letter",
+                )
+                outcomes["rearm"] = "rearmed"
+            except CommandError:
+                outcomes["rearm"] = "rejected"
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                close_old_connections()
+
+        recovery = Thread(target=run_recovery)
+        rearm = Thread(target=run_rearm)
+        recovery.start()
+        rearm.start()
+        try:
+            start.wait(timeout=10)
+            recovery.join(timeout=10)
+            rearm.join(timeout=10)
+            self.assertFalse(recovery.is_alive())
+            self.assertFalse(rearm.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual(outcomes.get("recovery"), 1)
+            self.assertIn(outcomes.get("rearm"), {"rearmed", "rejected"})
+        finally:
+            release_scan.set()
+            worker.join(timeout=10)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(worker_errors, [])
+        self.assertEqual(worker_result, [Artifact.State.FAILED])
+        self.artifact.refresh_from_db()
+        self.event.refresh_from_db()
+        self.assertEqual(self.artifact.state, Artifact.State.FAILED)
+        if outcomes["rearm"] == "rearmed":
+            self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
+            self.assertEqual(self.event.worker_attempts, 0)
+            self.assertEqual(
+                AuditEvent.objects.filter(
+                    event_type="artifact.scan.dead_letter_rearmed",
+                    target_id=str(self.artifact.pk),
+                ).count(),
+                1,
+            )
+        else:
+            self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
+            self.assertEqual(self.event.worker_attempts, WORKER_MAX_ATTEMPTS)
+            self.assertEqual(
+                AuditEvent.objects.filter(
+                    event_type="artifact.scan.dead_letter_rearmed",
+                    target_id=str(self.artifact.pk),
+                ).count(),
+                0,
+            )

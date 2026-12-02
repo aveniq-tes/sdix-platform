@@ -152,10 +152,10 @@ def process_artifact(
     retry_failed=False,
 ):
     scanner = scanner or ClamAVScanner()
-    now = timezone.now()
     token = uuid.UUID(str(lease_token)) if lease_token else None
 
     with transaction.atomic():
+        now = timezone.now()
         event = None
         if event_id is not None:
             event = (
@@ -179,6 +179,9 @@ def process_artifact(
                 .filter(artifact_id=artifact_id)
                 .first()
             )
+        now = timezone.now()
+        if event_id is not None and not _owns_event_lease(event, token, now):
+            return _current_state(artifact_id)
 
         artifact = Artifact.objects.select_for_update().filter(pk=artifact_id).first()
         if artifact is None:
