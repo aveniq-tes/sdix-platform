@@ -124,6 +124,11 @@ ASGI_APPLICATION = "config.asgi.application"
 # Use PostgreSQL when DATABASE_URL is supplied; otherwise retain SQLite
 # for lightweight local development and bootstrap/testing.
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DATABASE_SSL_REQUIRE = os.getenv("DATABASE_SSL_REQUIRE", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 if DATABASE_URL:
     DATABASES = {
@@ -131,7 +136,7 @@ if DATABASE_URL:
             DATABASE_URL,
             conn_max_age=60,
             conn_health_checks=True,
-            ssl_require=not DEBUG,
+            ssl_require=DATABASE_SSL_REQUIRE,
         )
     }
 else:
