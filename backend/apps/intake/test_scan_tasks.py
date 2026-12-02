@@ -793,10 +793,12 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
         start = Barrier(3)
         result_lock = Lock()
         outcomes = []
+        worker_errors = []
 
         def rearm_in_thread():
-            close_old_connections()
+            outcome = None
             try:
+                close_old_connections()
                 start.wait(timeout=10)
                 rearm_dead_event(
                     self.event.pk,
@@ -805,25 +807,37 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
                 )
             except CommandError:
                 outcome = "rejected"
+            except Exception as exc:
+                with result_lock:
+                    worker_errors.append(exc)
             else:
                 outcome = "rearmed"
             finally:
-                connections.close_all()
-            with result_lock:
-                outcomes.append(outcome)
+                try:
+                    connections.close_all()
+                except Exception as exc:
+                    with result_lock:
+                        worker_errors.append(exc)
+                if outcome is not None:
+                    with result_lock:
+                        outcomes.append(outcome)
 
         threads = [Thread(target=rearm_in_thread) for _ in range(2)]
+        barrier_released = False
         try:
             for thread in threads:
                 thread.start()
             start.wait(timeout=10)
+            barrier_released = True
         finally:
-            start.abort()
+            if not barrier_released:
+                start.abort()
             for thread in threads:
                 if thread.ident is not None:
                     thread.join(timeout=10)
 
         self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(worker_errors, [])
         self.assertCountEqual(outcomes, ["rearmed", "rejected"])
         self.event.refresh_from_db()
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
@@ -919,6 +933,7 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
 
         recovery = Thread(target=run_recovery)
         rearm = Thread(target=run_rearm)
+        barrier_released = False
         try:
             self.assertTrue(scan_entered.wait(timeout=5))
 
@@ -929,6 +944,7 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             recovery.start()
             rearm.start()
             start.wait(timeout=10)
+            barrier_released = True
             recovery.join(timeout=10)
             rearm.join(timeout=10)
             self.assertFalse(recovery.is_alive())
@@ -937,7 +953,8 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             self.assertEqual(outcomes.get("recovery"), 1)
             self.assertIn(outcomes.get("rearm"), {"rearmed", "rejected"})
         finally:
-            start.abort()
+            if not barrier_released:
+                start.abort()
             release_scan.set()
             for thread in (recovery, rearm, worker):
                 if thread.ident is not None:

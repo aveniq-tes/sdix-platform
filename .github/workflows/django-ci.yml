@@ -47,6 +47,18 @@ jobs:
         run: python backend/manage.py makemigrations --check --dry-run
       - name: Apply migrations
         run: python backend/manage.py migrate --noinput
+      - name: Repeat concurrent re-arm regression on PostgreSQL
+        run: |
+          set -o pipefail
+          for attempt in {1..5}; do
+            log="/tmp/sdix-postgres-rearm-${attempt}.log"
+            echo "Concurrent dead-event re-arm run ${attempt}/5"
+            python backend/manage.py test apps.intake.test_scan_tasks.PostgreSQLDispatchConcurrencyTests.test_concurrent_dead_event_rearms_are_serialized -v 2 2>&1 | tee "$log"
+            if grep -Eq 'skipped=[1-9][0-9]*' "$log" || ! grep -Fq 'test_concurrent_dead_event_rearms_are_serialized' "$log"; then
+              echo '::error::The PostgreSQL dead-event re-arm regression did not execute.'
+              exit 1
+            fi
+          done
       - name: Run PostgreSQL concurrency regressions
         run: |
           set -o pipefail
