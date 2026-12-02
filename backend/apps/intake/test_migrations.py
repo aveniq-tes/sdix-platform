@@ -154,6 +154,7 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
             byte_size=1,
             state="quarantined",
         ).pk
+        self.existing_artifact_id = existing_id
         self.existing_event_id = Event.objects.create(
             artifact_id=existing_id,
             status="pending",
@@ -174,7 +175,7 @@ class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
             Event.objects.filter(artifact_id=self.quarantined_id).count(), 1
         )
         self.assertEqual(
-            Event.objects.get(artifact_id=self.existing_event_id).pk,
+            Event.objects.get(artifact_id=self.existing_artifact_id).pk,
             self.existing_event_id,
         )
         self.assertEqual(
