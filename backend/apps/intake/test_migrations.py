@@ -2,13 +2,14 @@ from importlib import import_module
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
+import unittest
 
 from django.contrib.auth import get_user_model
 from django.db import connection, connections
 from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase
 
 from apps.audit.models import AuditEvent
 from apps.datasets.models import Dataset, DatasetVersion
@@ -107,10 +108,9 @@ class IntakeOutboxBackfillMigrationTests(TestCase):
             state=Artifact.State.QUARANTINED,
         )
 
-class IntakeOutboxMigrationExecutorTests(TransactionTestCase):
+class IntakeOutboxMigrationExecutorTests(unittest.TestCase):
     """Exercise a populated 0004 -> 0006 upgrade on an isolated SQLite database."""
 
-    databases = "__all__"
     migrate_from = ("intake", "0004_artifact_scan_outbox")
     migrate_to = ("intake", "0006_intake_scan_outbox_backfill")
 
