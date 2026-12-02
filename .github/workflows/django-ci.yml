@@ -45,7 +45,7 @@ jobs:
       - name: Run tests
         run: |
           set -o pipefail
-          test_targets=(config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.intake.test_legacy_storage apps.intake.test_private_storage apps.intake.test_scanner apps.intake.test_migrations apps.intake.test_scan_tasks apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests)
+          test_targets=(config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.intake.test_legacy_storage apps.intake.test_private_storage apps.intake.test_scanner apps.intake.test_migrations apps.intake.test_scan_tasks apps.intake.test_scan_integrity apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests)
           if [ -f backend/apps/research_activity/test_reproducibility.py ]; then test_targets+=(apps.research_activity.test_reproducibility); fi
           if [ -d backend/apps/research_execution ]; then test_targets+=(apps.research_execution.tests); fi
           python backend/manage.py test "${test_targets[@]}" -v 2 2>&1 | tee /tmp/sdix-test-output.log
