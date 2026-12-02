@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.db.migrations.exceptions import IrreversibleError
+from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 from django.test import TestCase, TransactionTestCase
 
