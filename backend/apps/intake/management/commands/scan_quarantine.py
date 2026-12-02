@@ -1,9 +1,14 @@
+import hashlib
+import hmac
+import string
+import tempfile
 import time
 import uuid
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.contrib.auth import get_user_model
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -18,6 +23,72 @@ from apps.intake.scan_policy import (
     WORKER_EXECUTION_LEASE,
     WORKER_MAX_ATTEMPTS,
 )
+from apps.organizations.models import Membership
+
+
+class ArtifactIntegrityError(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _verified_artifact_snapshot(artifact, max_bytes):
+    try:
+        snapshot = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b")
+    except Exception as exc:
+        raise ArtifactIntegrityError("verification_unavailable") from exc
+
+    digest = hashlib.sha256()
+    byte_count = 0
+    try:
+        if not isinstance(artifact.byte_size, int) or artifact.byte_size < 1:
+            raise ArtifactIntegrityError("size_mismatch")
+        expected_checksum = artifact.checksum_sha256
+        if (
+            not isinstance(expected_checksum, str)
+            or len(expected_checksum) != 64
+            or any(character not in string.hexdigits for character in expected_checksum)
+        ):
+            raise ArtifactIntegrityError("checksum_mismatch")
+
+        try:
+            source = artifact.file.open("rb")
+            with source:
+                while True:
+                    chunk = source.read(1024 * 1024)
+                    if not isinstance(chunk, bytes):
+                        raise ArtifactIntegrityError("storage_read_failed")
+                    if not chunk:
+                        break
+                    byte_count += len(chunk)
+                    if byte_count > max_bytes:
+                        raise ArtifactIntegrityError("size_limit_exceeded")
+                    digest.update(chunk)
+                    try:
+                        if snapshot.write(chunk) != len(chunk):
+                            raise ArtifactIntegrityError("verification_unavailable")
+                    except ArtifactIntegrityError:
+                        raise
+                    except Exception as exc:
+                        raise ArtifactIntegrityError("verification_unavailable") from exc
+        except ArtifactIntegrityError:
+            raise
+        except Exception as exc:
+            raise ArtifactIntegrityError("storage_read_failed") from exc
+
+        if byte_count != artifact.byte_size:
+            raise ArtifactIntegrityError("size_mismatch")
+        if not hmac.compare_digest(digest.hexdigest(), expected_checksum.lower()):
+            raise ArtifactIntegrityError("checksum_mismatch")
+
+        snapshot.seek(0)
+        return snapshot
+    except Exception:
+        try:
+            snapshot.close()
+        except Exception:
+            pass
+        raise
 
 
 def _retry_delay(attempt):
@@ -69,37 +140,6 @@ def _owns_event_lease(event, token, now):
         and event.lease_token == token
         and event.lease_expires_at is not None
         and event.lease_expires_at > now
-    )
-
-
-def _rearm_dead_event(event, artifact):
-    if event.status != ArtifactScanOutboxEvent.Status.DEAD:
-        return
-    event.status = ArtifactScanOutboxEvent.Status.PENDING
-    event.worker_attempts = 0
-    event.delivery_attempts = 0
-    event.next_attempt_at = timezone.now()
-    event.last_error = "operator_retry_requested"
-    _clear_event_lease(event, clear_worker_start=True)
-    event.save(
-        update_fields=[
-            "status",
-            "worker_attempts",
-            "delivery_attempts",
-            "next_attempt_at",
-            "last_error",
-            "lease_token",
-            "lease_expires_at",
-            "worker_started_at",
-        ]
-    )
-    record_event(
-        organization=artifact.dataset_version.dataset.organization,
-        actor=None,
-        event_type="artifact.scan.retry_requested",
-        target_type="artifact",
-        target_id=artifact.pk,
-        metadata={"source": "explicit_operator_retry"},
     )
 
 
@@ -163,8 +203,6 @@ def process_artifact(
             return artifact.state
 
         if event is not None and event_id is None:
-            if event.status == ArtifactScanOutboxEvent.Status.DEAD and retry_failed:
-                _rearm_dead_event(event, artifact)
             if (
                 event.status != ArtifactScanOutboxEvent.Status.PENDING
                 or event.next_attempt_at > now
@@ -219,8 +257,12 @@ def process_artifact(
             )
 
     try:
-        with artifact.file.open("rb") as source:
-            result = scanner.scan_stream(source, settings.SDIX_MAX_UPLOAD_BYTES)
+        with _verified_artifact_snapshot(
+            artifact, settings.SDIX_MAX_UPLOAD_BYTES
+        ) as verified_content:
+            result = scanner.scan_stream(
+                verified_content, settings.SDIX_MAX_UPLOAD_BYTES
+            )
         new_state = (
             Artifact.State.CLEAN
             if result.get("result") == "clean"
@@ -286,6 +328,67 @@ def process_artifact(
                 metadata={"status": new_state},
             )
         return new_state
+    except ArtifactIntegrityError as exc:
+        with transaction.atomic():
+            event = None
+            if event_id is not None:
+                event = (
+                    ArtifactScanOutboxEvent.objects.select_for_update()
+                    .filter(pk=event_id, artifact_id=artifact_id)
+                    .first()
+                )
+            elif token is not None:
+                event = (
+                    ArtifactScanOutboxEvent.objects.select_for_update()
+                    .filter(artifact_id=artifact_id)
+                    .first()
+                )
+            artifact = Artifact.objects.select_for_update().filter(pk=artifact_id).first()
+            if artifact is None:
+                return None
+            if artifact.state != Artifact.State.SCANNING:
+                return artifact.state
+            if event is not None and not _owns_event_lease(event, token, timezone.now()):
+                return artifact.state
+
+            artifact.state = Artifact.State.FAILED
+            artifact.scanner_name = ""
+            artifact.scanner_version = ""
+            artifact.scan_details = {
+                "error_type": "artifact_integrity_failure",
+                "reason": exc.reason,
+            }
+            artifact.save(
+                update_fields=[
+                    "state",
+                    "scanner_name",
+                    "scanner_version",
+                    "scan_details",
+                    "updated_at",
+                ]
+            )
+            record_event(
+                organization=artifact.dataset_version.dataset.organization,
+                actor=None,
+                event_type="artifact.scan.integrity_failed",
+                target_type="artifact",
+                target_id=artifact.pk,
+                metadata={"status": "failed", "reason": exc.reason},
+            )
+            if event is not None:
+                event.status = ArtifactScanOutboxEvent.Status.DEAD
+                event.last_error = "artifact_integrity_failed"
+                _clear_event_lease(event, clear_worker_start=True)
+                event.save(
+                    update_fields=[
+                        "status",
+                        "last_error",
+                        "lease_token",
+                        "lease_expires_at",
+                        "worker_started_at",
+                    ]
+                )
+        return Artifact.State.FAILED
     except (ScannerUnavailable, OSError, ValueError) as exc:
         with transaction.atomic():
             event = None
@@ -507,30 +610,153 @@ def recover_stale_scans(stale_minutes=15, batch_size=100):
             recovered += 1
     return recovered
 
+
+def rearm_dead_event(event_id, operator, reason):
+    operator = str(operator or "").strip()
+    reason = str(reason or "").strip()
+    if (
+        not operator
+        or len(operator) > 120
+        or not reason
+        or len(reason) > 120
+        or any(ord(character) < 32 or ord(character) == 127 for character in reason)
+    ):
+        raise CommandError("An operator and a plain-text reason of at most 120 characters are required.")
+    try:
+        event_id = uuid.UUID(str(event_id))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise CommandError("A valid dead scan event ID is required.") from exc
+
+    user_model = get_user_model()
+    with transaction.atomic():
+        event = (
+            ArtifactScanOutboxEvent.objects.select_for_update()
+            .filter(pk=event_id)
+            .first()
+        )
+        if event is None or event.status != ArtifactScanOutboxEvent.Status.DEAD:
+            raise CommandError("Only a dead scan event may be re-armed.")
+
+        artifact = Artifact.objects.select_for_update().filter(pk=event.artifact_id).first()
+        if artifact is None or artifact.state not in {
+            Artifact.State.QUARANTINED,
+            Artifact.State.FAILED,
+        }:
+            raise CommandError("Only quarantined or failed artifacts may be re-armed.")
+
+        operator_user = user_model._default_manager.filter(
+            **{user_model.USERNAME_FIELD: operator}
+        ).first()
+        membership = None
+        if operator_user is not None:
+            membership = (
+                Membership.objects.select_for_update()
+                .filter(
+                    organization_id=artifact.dataset_version.dataset.organization_id,
+                    user=operator_user,
+                    user__is_active=True,
+                    role=Membership.Role.OWNER,
+                    is_active=True,
+                )
+                .first()
+            )
+        if membership is None:
+            raise CommandError("Operator must be an active organization owner.")
+
+        previous_attempts = {
+            "previous_broker_attempts": event.attempts,
+            "previous_delivery_attempts": event.delivery_attempts,
+            "previous_worker_attempts": event.worker_attempts,
+        }
+        event.status = ArtifactScanOutboxEvent.Status.PENDING
+        event.attempts = 0
+        event.delivery_attempts = 0
+        event.worker_attempts = 0
+        event.next_attempt_at = timezone.now()
+        event.published_at = None
+        event.last_error = "operator_retry_requested"
+        _clear_event_lease(event, clear_worker_start=True)
+        event.save(
+            update_fields=[
+                "status",
+                "attempts",
+                "delivery_attempts",
+                "worker_attempts",
+                "next_attempt_at",
+                "published_at",
+                "last_error",
+                "lease_token",
+                "lease_expires_at",
+                "worker_started_at",
+            ]
+        )
+        record_event(
+            organization=artifact.dataset_version.dataset.organization,
+            actor=operator_user,
+            event_type="artifact.scan.dead_letter_rearmed",
+            target_type="artifact",
+            target_id=artifact.pk,
+            metadata={
+                "operator": operator,
+                "reason": reason,
+                **previous_attempts,
+            },
+        )
+    return event
+
+
 class Command(BaseCommand):
     help = "Scan private quarantine artifacts using ClamAV. Fails closed."
 
-    def add_arguments(self,parser):
-        parser.add_argument('--once',action='store_true',help='Process one batch and exit.')
-        parser.add_argument('--batch-size',type=int,default=10)
-        parser.add_argument('--poll-seconds',type=float,default=5)
-        parser.add_argument('--retry-failed',action='store_true',help='Retry artifacts in failed state.')
-        parser.add_argument('--stale-minutes',type=int,default=15)
-    def handle(self,*args,**options):
-        batch=max(1,min(options['batch_size'],100))
+    def add_arguments(self, parser):
+        parser.add_argument("--once", action="store_true", help="Process one batch and exit.")
+        parser.add_argument("--batch-size", type=int, default=10)
+        parser.add_argument("--poll-seconds", type=float, default=5)
+        retry_group = parser.add_mutually_exclusive_group()
+        retry_group.add_argument(
+            "--retry-failed",
+            action="store_true",
+            help="Retry artifacts in failed state under the existing event policy.",
+        )
+        retry_group.add_argument(
+            "--rearm-dead-event",
+            metavar="EVENT_ID",
+            help="Re-arm one dead event after owner authorization and review.",
+        )
+        parser.add_argument("--operator", help="Username of an active organization owner.")
+        parser.add_argument("--reason", help="Plain-text reason for an explicit re-arm.")
+        parser.add_argument("--stale-minutes", type=int, default=15)
+
+    def handle(self, *args, **options):
+        if options["rearm_dead_event"] is not None:
+            rearm_dead_event(
+                options["rearm_dead_event"],
+                options["operator"],
+                options["reason"],
+            )
+            self.stdout.write("Dead scan event re-armed.")
+            return
+        if options["operator"] is not None or options["reason"] is not None:
+            raise CommandError("--operator and --reason require --rearm-dead-event.")
+
+        batch = max(1, min(options["batch_size"], 100))
         while True:
-            recovered=recover_stale_scans(options['stale_minutes'])
+            recovered = recover_stale_scans(options["stale_minutes"])
             if recovered:
-                self.stdout.write(f'Recovered {recovered} stale scans.')
-            states=[Artifact.State.QUARANTINED]
-            if options['retry_failed']:
+                self.stdout.write(f"Recovered {recovered} stale scans.")
+            states = [Artifact.State.QUARANTINED]
+            if options["retry_failed"]:
                 states.append(Artifact.State.FAILED)
-            ids=list(Artifact.objects.filter(state__in=states).order_by('created_at').values_list('pk',flat=True)[:batch])
+            ids = list(
+                Artifact.objects.filter(state__in=states)
+                .order_by("created_at")
+                .values_list("pk", flat=True)[:batch]
+            )
             if not ids:
-                if options['once']:
-                    self.stdout.write('No quarantine artifacts to scan.')
+                if options["once"]:
+                    self.stdout.write("No quarantine artifacts to scan.")
                     return
-                time.sleep(max(1,options['poll_seconds']))
+                time.sleep(max(1, options["poll_seconds"]))
                 continue
             for artifact_id in ids:
                 state = process_artifact(
@@ -538,6 +764,6 @@ class Command(BaseCommand):
                     manual=True,
                     retry_failed=options["retry_failed"],
                 )
-                self.stdout.write(f'{artifact_id}: {state}')
-            if options['once']:
+                self.stdout.write(f"{artifact_id}: {state}")
+            if options["once"]:
                 return

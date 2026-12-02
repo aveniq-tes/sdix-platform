@@ -1,7 +1,24 @@
 import re
 from .models import AuditEvent
 
-SAFE_METADATA_KEYS = {'version_number','tag_count','status','member_role','changed_fields','reason','worker_attempts','delivery_attempts','broker_attempts','source','outbox_event_id','migration'}
+SAFE_METADATA_KEYS = {
+    'version_number',
+    'tag_count',
+    'status',
+    'member_role',
+    'changed_fields',
+    'reason',
+    'worker_attempts',
+    'delivery_attempts',
+    'broker_attempts',
+    'source',
+    'outbox_event_id',
+    'migration',
+    'operator',
+    'previous_broker_attempts',
+    'previous_delivery_attempts',
+    'previous_worker_attempts',
+}
 
 def _safe_metadata(data):
     safe = {}

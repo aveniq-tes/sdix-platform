@@ -1,11 +1,13 @@
 from datetime import timedelta
-from threading import Event, Thread
+from threading import Barrier, Event, Lock, Thread
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
 from django.db import close_old_connections, connection
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
@@ -21,6 +23,7 @@ from .tasks import (
 )
 from .management.commands.scan_quarantine import (
     process_artifact,
+    rearm_dead_event,
     recover_stale_scans,
 )
 
@@ -29,6 +32,8 @@ User = get_user_model()
 
 class QuarantineScanOutboxTests(TestCase):
     def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
         self.user = User.objects.create_user(
             username="scan-outbox-owner",
             password="Strong-password-123",
@@ -116,6 +121,169 @@ class QuarantineScanOutboxTests(TestCase):
         self.assertEqual(self.event.attempts, 12)
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
         self.assertEqual(self.event.last_error, "broker_dispatch_failed")
+
+    def test_operator_rearm_resets_broker_delivery_and_worker_counters(self):
+        cycles = (
+            (12, 0, 0, Artifact.State.QUARANTINED),
+            (2, 3, 0, Artifact.State.QUARANTINED),
+            (0, 0, 3, Artifact.State.FAILED),
+        )
+        for broker_attempts, delivery_attempts, worker_attempts, artifact_state in cycles:
+            with self.subTest(
+                broker_attempts=broker_attempts,
+                delivery_attempts=delivery_attempts,
+                worker_attempts=worker_attempts,
+            ):
+                Artifact.objects.filter(pk=self.artifact.pk).update(state=artifact_state)
+                self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+                self.event.attempts = broker_attempts
+                self.event.delivery_attempts = delivery_attempts
+                self.event.worker_attempts = worker_attempts
+                self.event.save(
+                    update_fields=[
+                        "status",
+                        "attempts",
+                        "delivery_attempts",
+                        "worker_attempts",
+                    ]
+                )
+
+                call_command(
+                    "scan_quarantine",
+                    rearm_dead_event=str(self.event.pk),
+                    operator=self.user.username,
+                    reason="Reviewed scanner dead letter",
+                )
+
+                self.event.refresh_from_db()
+                self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
+                self.assertEqual(self.event.attempts, 0)
+                self.assertEqual(self.event.delivery_attempts, 0)
+                self.assertEqual(self.event.worker_attempts, 0)
+                self.artifact.refresh_from_db()
+                self.assertEqual(self.artifact.state, artifact_state)
+                audit = AuditEvent.objects.filter(
+                    event_type="artifact.scan.dead_letter_rearmed",
+                    target_id=str(self.artifact.pk),
+                ).latest("created_at")
+                self.assertEqual(audit.actor, self.user)
+                self.assertEqual(audit.metadata["operator"], self.user.username)
+                self.assertEqual(audit.metadata["reason"], "Reviewed scanner dead letter")
+                self.assertEqual(audit.metadata["previous_broker_attempts"], broker_attempts)
+                self.assertEqual(
+                    audit.metadata["previous_delivery_attempts"], delivery_attempts
+                )
+                self.assertEqual(
+                    audit.metadata["previous_worker_attempts"], worker_attempts
+                )
+
+    def test_dead_event_rearm_requires_owner_and_reason(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.save(update_fields=["status"])
+        member = User.objects.create_user(
+            username="scan-outbox-member",
+            password="Strong-password-123",
+        )
+        Membership.objects.create(
+            organization=self.organization,
+            user=member,
+            role=Membership.Role.MEMBER,
+        )
+
+        with self.assertRaises(CommandError):
+            call_command(
+                "scan_quarantine",
+                rearm_dead_event=str(self.event.pk),
+                operator=member.username,
+                reason="Unauthorized retry",
+            )
+        with self.assertRaises(CommandError):
+            call_command(
+                "scan_quarantine",
+                rearm_dead_event=str(self.event.pk),
+                operator=self.user.username,
+                reason="",
+            )
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        with self.assertRaises(CommandError):
+            call_command(
+                "scan_quarantine",
+                rearm_dead_event=str(self.event.pk),
+                operator=self.user.username,
+                reason="Owner account is inactive",
+            )
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        self.assertFalse(
+            AuditEvent.objects.filter(
+                event_type="artifact.scan.dead_letter_rearmed",
+                target_id=str(self.artifact.pk),
+            ).exists()
+        )
+
+    def test_rearming_twice_is_rejected_without_overwriting_audit_history(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.attempts = 12
+        self.event.save(update_fields=["status", "attempts"])
+
+        call_command(
+            "scan_quarantine",
+            rearm_dead_event=str(self.event.pk),
+            operator=self.user.username,
+            reason="Reviewed scanner dead letter",
+        )
+        with self.assertRaises(CommandError):
+            call_command(
+                "scan_quarantine",
+                rearm_dead_event=str(self.event.pk),
+                operator=self.user.username,
+                reason="Duplicate retry",
+            )
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
+        self.assertEqual(self.event.attempts, 0)
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                event_type="artifact.scan.dead_letter_rearmed",
+                target_id=str(self.artifact.pk),
+            ).count(),
+            1,
+        )
+
+    def test_rearmed_broker_cycle_is_still_bounded(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.attempts = 12
+        self.event.save(update_fields=["status", "attempts"])
+        call_command(
+            "scan_quarantine",
+            rearm_dead_event=str(self.event.pk),
+            operator=self.user.username,
+            reason="Reviewed scanner dead letter",
+        )
+
+        for _ in range(12):
+            ArtifactScanOutboxEvent.objects.filter(pk=self.event.pk).update(
+                next_attempt_at=timezone.now()
+            )
+            with patch(
+                "apps.intake.tasks.scan_quarantine_artifact_task.apply_async",
+                side_effect=RuntimeError("private broker detail"),
+            ):
+                dispatch_quarantine_scan_outbox_task()
+            self.event.refresh_from_db()
+            if self.event.status == ArtifactScanOutboxEvent.Status.DEAD:
+                break
+
+        self.assertEqual(self.event.attempts, 12)
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        audit = AuditEvent.objects.get(
+            event_type="artifact.scan.dead_letter_rearmed",
+            target_id=str(self.artifact.pk),
+        )
+        self.assertEqual(audit.metadata["previous_broker_attempts"], 12)
 
     def test_scan_task_passes_delivery_fencing_data_to_scanner(self):
         from uuid import uuid4
@@ -435,6 +603,8 @@ class UnavailableScanner:
 @skipUnless(connection.vendor == "postgresql", "PostgreSQL row-lock behavior only")
 class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
     def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
         self.user = User.objects.create_user(
             username="postgres-scan-owner", password="Strong-password-123"
         )
@@ -483,3 +653,53 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
         self.assertFalse(first.is_alive())
         self.assertEqual(second_result["published"], 0)
         self.assertEqual(publish.call_count, 1)
+
+    def test_concurrent_dead_event_rearms_are_serialized(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.attempts = 12
+        self.event.delivery_attempts = 3
+        self.event.worker_attempts = 3
+        self.event.save(
+            update_fields=["status", "attempts", "delivery_attempts", "worker_attempts"]
+        )
+        start = Barrier(3)
+        result_lock = Lock()
+        outcomes = []
+
+        def rearm_in_thread():
+            close_old_connections()
+            try:
+                start.wait(timeout=10)
+                rearm_dead_event(
+                    self.event.pk,
+                    self.user.username,
+                    "Concurrent operator review",
+                )
+            except CommandError:
+                outcome = "rejected"
+            else:
+                outcome = "rearmed"
+            finally:
+                close_old_connections()
+            with result_lock:
+                outcomes.append(outcome)
+
+        threads = [Thread(target=rearm_in_thread) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        start.wait(timeout=10)
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertCountEqual(outcomes, ["rearmed", "rejected"])
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
+        self.assertEqual(self.event.attempts, 0)
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                event_type="artifact.scan.dead_letter_rearmed",
+                target_id=str(self.artifact.pk),
+            ).count(),
+            1,
+        )
