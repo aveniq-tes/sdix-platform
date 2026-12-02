@@ -39,6 +39,35 @@ def backfill_quarantined_scan_events(apps, schema_editor):
             batch, batch_size=BATCH_SIZE, ignore_conflicts=True
         )
 
+    AuditEvent = apps.get_model("audit", "AuditEvent")
+    failed_events = (
+        Event.objects.using(alias)
+        .filter(status__in=["pending", "published"], artifact__state="failed")
+        .select_related("artifact__dataset_version__dataset")
+        .iterator(chunk_size=BATCH_SIZE)
+    )
+    for event in failed_events:
+        metadata = {
+            "reason": "failed_artifact_requires_operator",
+            "migration": "0005_intake_scan_outbox_reliability",
+            "outbox_event_id": str(event.pk),
+        }
+        already_audited = AuditEvent.objects.using(alias).filter(
+            event_type="artifact.scan.dead_lettered",
+            target_type="artifact",
+            target_id=str(event.artifact_id),
+            metadata__outbox_event_id=str(event.pk),
+        ).exists()
+        if not already_audited:
+            AuditEvent.objects.using(alias).create(
+                organization_id=event.artifact.dataset_version.dataset.organization_id,
+                actor_id=None,
+                event_type="artifact.scan.dead_lettered",
+                target_type="artifact",
+                target_id=str(event.artifact_id),
+                metadata=metadata,
+            )
+
     # Give pre-upgrade publications a grace lease so old worker processes can
     # drain before recovery starts requeueing them.
     Event.objects.using(alias).filter(
@@ -66,6 +95,7 @@ def prevent_unsafe_reverse(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
+        ("audit", "0001_initial"),
         ("intake", "0004_artifact_scan_outbox"),
     ]
 
