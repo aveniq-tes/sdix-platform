@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
-from django.db import close_old_connections, connection, transaction
+from django.db import close_old_connections, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -639,18 +639,21 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             try:
                 return dispatch_quarantine_scan_outbox_task()
             finally:
-                close_old_connections()
+                connections.close_all()
 
         with patch(
             "apps.intake.tasks.scan_quarantine_artifact_task.apply_async",
             side_effect=delayed_publish,
         ) as publish:
             first = Thread(target=dispatch_in_thread)
-            first.start()
-            self.assertTrue(publisher_entered.wait(timeout=5))
-            second_result = dispatch_quarantine_scan_outbox_task()
-            release_publisher.set()
-            first.join(timeout=10)
+            try:
+                first.start()
+                self.assertTrue(publisher_entered.wait(timeout=5))
+                second_result = dispatch_quarantine_scan_outbox_task()
+            finally:
+                release_publisher.set()
+                if first.ident is not None:
+                    first.join(timeout=10)
 
         self.assertFalse(first.is_alive())
         self.assertEqual(second_result["published"], 0)
@@ -673,7 +676,7 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             except Exception as exc:
                 errors.append(exc)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         def dispatch():
             close_old_connections()
@@ -686,22 +689,24 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
                 errors.append(exc)
             finally:
                 dispatch_finished.set()
-                close_old_connections()
+                connections.close_all()
 
         lock_holder = Thread(target=hold_artifact_lock)
-        lock_holder.start()
-        self.assertTrue(artifact_locked.wait(timeout=5))
         dispatcher = Thread(target=dispatch)
-        dispatcher.start()
         try:
+            lock_holder.start()
+            self.assertTrue(artifact_locked.wait(timeout=5))
+            dispatcher.start()
             self.assertTrue(
                 dispatch_finished.wait(timeout=3),
                 "Dispatcher waited on the artifact row while reserving its outbox event.",
             )
         finally:
             release_artifact.set()
-            lock_holder.join(timeout=10)
-            dispatcher.join(timeout=10)
+            if lock_holder.ident is not None:
+                lock_holder.join(timeout=10)
+            if dispatcher.ident is not None:
+                dispatcher.join(timeout=10)
 
         self.assertFalse(lock_holder.is_alive())
         self.assertFalse(dispatcher.is_alive())
@@ -756,16 +761,18 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             except Exception as exc:
                 worker_errors.append(exc)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         worker = Thread(target=run_worker)
-        with transaction.atomic():
-            ArtifactScanOutboxEvent.objects.select_for_update().get(pk=self.event.pk)
-            worker.start()
-            self.assertTrue(select_started.wait(timeout=5))
-            time.sleep(max(0, (lease_expires_at - timezone.now()).total_seconds()) + 0.1)
-
-        worker.join(timeout=10)
+        try:
+            with transaction.atomic():
+                ArtifactScanOutboxEvent.objects.select_for_update().get(pk=self.event.pk)
+                worker.start()
+                self.assertTrue(select_started.wait(timeout=5))
+                time.sleep(max(0, (lease_expires_at - timezone.now()).total_seconds()) + 0.1)
+        finally:
+            if worker.ident is not None:
+                worker.join(timeout=10)
         self.assertFalse(worker.is_alive())
         self.assertEqual(worker_errors, [])
         self.assertEqual(worker_result, [Artifact.State.QUARANTINED])
@@ -801,16 +808,20 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             else:
                 outcome = "rearmed"
             finally:
-                close_old_connections()
+                connections.close_all()
             with result_lock:
                 outcomes.append(outcome)
 
         threads = [Thread(target=rearm_in_thread) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        start.wait(timeout=10)
-        for thread in threads:
-            thread.join(timeout=10)
+        try:
+            for thread in threads:
+                thread.start()
+            start.wait(timeout=10)
+        finally:
+            start.abort()
+            for thread in threads:
+                if thread.ident is not None:
+                    thread.join(timeout=10)
 
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertCountEqual(outcomes, ["rearmed", "rejected"])
@@ -871,16 +882,10 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             except Exception as exc:
                 worker_errors.append(exc)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         worker = Thread(target=run_scan)
         worker.start()
-        self.assertTrue(scan_entered.wait(timeout=5))
-
-        # Simulate the worker lease expiring while the scanner is still running.
-        ArtifactScanOutboxEvent.objects.filter(pk=self.event.pk).update(
-            lease_expires_at=timezone.now() - timedelta(seconds=1)
-        )
         start = Barrier(3)
         outcomes = {}
         errors = []
@@ -893,7 +898,7 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             except Exception as exc:
                 errors.append(exc)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         def run_rearm():
             close_old_connections()
@@ -910,13 +915,19 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             except Exception as exc:
                 errors.append(exc)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         recovery = Thread(target=run_recovery)
         rearm = Thread(target=run_rearm)
-        recovery.start()
-        rearm.start()
         try:
+            self.assertTrue(scan_entered.wait(timeout=5))
+
+            # Simulate the worker lease expiring while the scanner is still running.
+            ArtifactScanOutboxEvent.objects.filter(pk=self.event.pk).update(
+                lease_expires_at=timezone.now() - timedelta(seconds=1)
+            )
+            recovery.start()
+            rearm.start()
             start.wait(timeout=10)
             recovery.join(timeout=10)
             rearm.join(timeout=10)
@@ -926,8 +937,11 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
             self.assertEqual(outcomes.get("recovery"), 1)
             self.assertIn(outcomes.get("rearm"), {"rearmed", "rejected"})
         finally:
+            start.abort()
             release_scan.set()
-            worker.join(timeout=10)
+            for thread in (recovery, rearm, worker):
+                if thread.ident is not None:
+                    thread.join(timeout=10)
 
         self.assertFalse(worker.is_alive())
         self.assertEqual(worker_errors, [])
