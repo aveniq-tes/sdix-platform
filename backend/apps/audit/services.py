@@ -1,7 +1,27 @@
 import re
 from .models import AuditEvent
 
-SAFE_METADATA_KEYS = {'version_number','tag_count','status','member_role','changed_fields','reason','worker_attempts','delivery_attempts','broker_attempts','source','outbox_event_id','migration'}
+SAFE_METADATA_KEYS = {
+    'version_number',
+    'tag_count',
+    'status',
+    'member_role',
+    'changed_fields',
+    'reason',
+    'worker_attempts',
+    'delivery_attempts',
+    'broker_attempts',
+    'source',
+    'outbox_event_id',
+    'migration',
+    'operator',
+    'previous_broker_attempts',
+    'previous_delivery_attempts',
+    'previous_worker_attempts',
+    'previous_last_error',
+    'ticket',
+    'service_identity',
+}
 
 def _safe_metadata(data):
     safe = {}
@@ -11,7 +31,11 @@ def _safe_metadata(data):
         if key == 'changed_fields' and isinstance(value, (list, tuple)):
             safe[key] = [str(item)[:64] for item in value[:20] if isinstance(item, str)]
         elif isinstance(value, (str, int, float, bool)) or value is None:
-            safe[key] = str(value)[:120] if isinstance(value, str) else value
+            if isinstance(value, str):
+                max_length = 240 if key == 'previous_last_error' else 120
+                safe[key] = value[:max_length]
+            else:
+                safe[key] = value
     return safe
 
 def record_event(*, organization, actor, event_type, target_type, target_id, request=None, metadata=None):

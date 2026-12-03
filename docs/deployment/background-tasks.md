@@ -30,7 +30,23 @@ The default root Compose profile still starts only Redis and ClamAV. To build an
 
 The Compose services fail at startup unless `DATABASE_URL` uses PostgreSQL. They share the `./private_uploads` bind mount with a host-run API using the default storage root; if the API runs elsewhere, mount the same private storage into all processes and use matching filesystem permissions. Production object storage must likewise be the same private backend for API and scan workers. `backend/Dockerfile` supplies the Celery runtime, and `.dockerignore` excludes local secrets, database files, and private uploads from the image build context.
 
-The scan start lease is 15 minutes and the worker execution lease is ten minutes, above the configured five-minute Celery hard task limit. The outbox distinguishes broker publication failures (up to 12 attempts) from never-started deliveries and worker executions (up to three attempts each). Exhausted events remain as dead letters; a failed artifact is not retried from historical backfill, and an operator-initiated retry must use `python manage.py scan_quarantine --retry-failed`.
+The scan start lease is 15 minutes and the worker execution lease is ten minutes, above the configured five-minute Celery hard task limit. The outbox distinguishes broker publication failures (up to 12 attempts), transient storage-verification failures (up to three worker attempts), never-started deliveries (up to three attempts), and worker executions (up to three attempts each). Genuine size/checksum mismatch, size-limit violation and stale metadata are terminal integrity failures and do not enter retry backoff. Exhausted events remain as dead letters. `--retry-failed` processes failed artifacts only when their existing outbox event is due and pending; it does not re-arm a `dead` event. Use the explicit re-arm procedure below after investigating a dead letter.
+
+## Re-arm a dead intake scan
+
+Use the explicit re-arm command only after investigating and addressing the underlying dead-letter cause. Run it from `backend/`:
+
+    python manage.py scan_quarantine --rearm-dead-event EVENT_UUID --reason "Reviewed incident and remediated cause" --ticket INC-123
+
+`EVENT_UUID` is the UUID primary key of the dead `intake_artifactscanoutboxevent`. A non-empty plain-text `--reason` is mandatory. `--ticket` is optional and should identify the operational incident or change record when one exists.
+
+The command derives identity from the executing operating-system account using the operating system's identity API; it does not authenticate a username supplied on the command line or in an environment variable. The OS account name must map exactly to an active Django user who is an active `owner` member of the artifact's organization. An optional `--operator USERNAME` is only an assertion that must match the derived account name; it grants no authority. If the process identity cannot be established, does not map to an active user, or lacks owner membership, the command fails closed. Denied attempts for a known tenant event are audited with no actor rather than assigning a caller-claimed identity.
+
+Only authorized OS accounts should be able to execute the command or access the application's runtime database credentials. For unattended operations, provision a dedicated, restricted OS service account and a matching active Django identity with owner membership only for the organization it is allowed to recover. Do not use a shared root account or a caller-controlled environment variable as the executing identity.
+
+Reasons and optional ticket references reject Unicode formatting/control characters and are limited to 120 characters. Re-arm reasons and ticket references are visible to authorized tenant users and operators through audit records; do not include secrets, file contents, or sensitive storage details.
+
+A re-arm resets broker, delivery and worker attempt counters and clears publication/lease timestamps and the current `last_error`. It preserves the previous broker, delivery and worker counts plus the previous `last_error`, reason, ticket and executing identity in append-only audit metadata. Re-arm is appropriate only for an investigated, remediated failure on a quarantined or failed artifact. Repeated re-arm must not replace investigation of broker, storage, worker or scanner failures; a dead event should not be repeatedly reset until the root cause is resolved.
 
 ## Legacy private-storage keys
 
