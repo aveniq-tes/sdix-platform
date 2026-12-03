@@ -6,6 +6,7 @@ from apps.organizations.models import Membership, Organization
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.evidence.models import EvidenceItem
 from .models import AccessGrant, PolicyDecision
+from apps.audit.models import AuditEvent
 
 User = get_user_model()
 
@@ -88,8 +89,9 @@ class PolicyEngineAPITests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.client.force_authenticate(self.owner)
 
-    def test_sensitive_action_default_denied(self):
-        self.client.force_authenticate(self.external)
+    def test_sensitive_action_default_denied_for_tenant_member(self):
+        # Tenant members may evaluate policy even when no grant exists.
+        self.client.force_authenticate(self.owner)
         response = self.policy("model.train", "model_training")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["allowed"])
@@ -426,6 +428,50 @@ class PolicyTenantSecurityTests(TestCase):
             format="json",
         )
         self.assertEqual(response.status_code, 404)
+
+    def test_unrelated_authenticated_user_cannot_create_foreign_policy_decisions(self):
+        outsider = User.objects.create_user(
+            username="policy-unrelated-outsider",
+            password="Strong-password-123",
+        )
+        unrelated_org = Organization.objects.create(
+            name="Unrelated organization",
+            slug="policy-unrelated-org",
+        )
+        Membership.objects.create(
+            organization=unrelated_org,
+            user=outsider,
+            role=Membership.Role.MEMBER,
+        )
+        self.client.force_authenticate(outsider)
+
+        decisions_before = PolicyDecision.objects.count()
+        audit_before = AuditEvent.objects.count()
+        response = self.client.post(
+            f"/api/v1/datasets/{self.dataset_b.pk}/policy-checks/",
+            {"action": "model.train", "purpose": "model_training"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(PolicyDecision.objects.count(), decisions_before)
+        self.assertEqual(AuditEvent.objects.count(), audit_before)
+
+    def test_direct_grantee_can_check_its_grant_without_tenant_membership(self):
+        self.client.force_authenticate(self.subject)
+        decisions_before = PolicyDecision.objects.count()
+        response = self.client.post(
+            f"/api/v1/datasets/{self.dataset_b.pk}/policy-checks/",
+            {"action": "model.train", "purpose": "model_training"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["allowed"])
+        self.assertEqual(PolicyDecision.objects.count(), decisions_before + 1)
+        decision = PolicyDecision.objects.latest("created_at")
+        self.assertEqual(decision.subject_id, self.subject.pk)
+        self.assertEqual(decision.dataset_id, self.dataset_b.pk)
 
     def test_api_key_cannot_simulate_policy_for_foreign_dataset(self):
         response = self.client.post(
