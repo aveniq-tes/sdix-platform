@@ -1,3 +1,4 @@
+import errno
 import hashlib
 from unittest.mock import patch
 
@@ -5,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.audit.models import AuditEvent
@@ -56,8 +57,12 @@ class ArtifactScanIntegrityTests(TestCase):
         with self.artifact.file.storage.open(self.artifact.file.name, "wb") as target:
             target.write(content)
 
-    def scan_with(self, scanner):
-        return process_artifact(self.artifact.pk, scanner=scanner)
+    def scan_with(self, scanner, retry_failed=False):
+        return process_artifact(
+            self.artifact.pk,
+            scanner=scanner,
+            retry_failed=retry_failed,
+        )
 
     def test_unmodified_object_is_verified_and_scanned(self):
         scanner = RecordingScanner()
@@ -68,6 +73,10 @@ class ArtifactScanIntegrityTests(TestCase):
         self.assertEqual(scanner.contents, [self.raw])
         self.artifact.refresh_from_db()
         self.assertEqual(self.artifact.state, Artifact.State.CLEAN)
+        self.assertEqual(
+            self.artifact.scan_details["sha256"],
+            hashlib.sha256(self.raw).hexdigest(),
+        )
 
     def test_changed_object_fails_integrity_before_scanner(self):
         self.replace_stored_object(b"name,value\nbravo,2\n")
@@ -122,7 +131,7 @@ class ArtifactScanIntegrityTests(TestCase):
         self.assertEqual(calls, [(self.artifact.file.name, "rb")])
         self.assertEqual(scanner.contents, [self.raw])
 
-    def test_interrupted_storage_read_fails_closed(self):
+    def test_interrupted_storage_read_is_retryable_and_fails_closed(self):
         class InterruptedStream:
             def __init__(inner_self):
                 inner_self.reads = 0
@@ -150,7 +159,126 @@ class ArtifactScanIntegrityTests(TestCase):
         ):
             state = self.scan_with(scanner)
 
-        self.assert_integrity_failure(state, scanner, "storage_read_failed")
+        self.assertRetryableInfrastructureFailure(state, scanner, "storage_read_failed")
+
+    def test_artifact_metadata_mutation_during_scan_rejects_verdict(self):
+        self.assert_metadata_mutation_rejected(
+            {"checksum_sha256": hashlib.sha256(b"replacement").hexdigest()},
+            "metadata_checksum_changed",
+        )
+
+    def test_artifact_size_mutation_during_scan_rejects_verdict(self):
+        self.assert_metadata_mutation_rejected(
+            {"byte_size": len(self.raw) + 1},
+            "metadata_size_changed",
+        )
+
+    def test_artifact_storage_key_mutation_during_scan_rejects_verdict(self):
+        self.assert_metadata_mutation_rejected(
+            {"file": f"{self.artifact.file.name}.replacement"},
+            "storage_key_changed",
+        )
+
+    def assert_metadata_mutation_rejected(self, updates, reason):
+        class MutatingScanner(RecordingScanner):
+            def scan_stream(inner_self, source, max_bytes):
+                contents = source.read()
+                inner_self.contents.append(contents)
+                Artifact.objects.filter(pk=self.artifact.pk).update(**updates)
+                return {
+                    "result": "clean",
+                    "response": "stream: OK",
+                    "bytes_scanned": len(contents),
+                }
+
+        scanner = MutatingScanner()
+        state = self.scan_with(scanner)
+
+        self.assertEqual(state, Artifact.State.FAILED)
+        self.assertEqual(scanner.contents, [self.raw])
+        self.artifact.refresh_from_db()
+        self.assertEqual(self.artifact.state, Artifact.State.FAILED)
+        self.assertEqual(
+            self.artifact.scan_details,
+            {
+                "error_type": "artifact_integrity_failure",
+                "reason": reason,
+            },
+        )
+        outbox_event = ArtifactScanOutboxEvent.objects.get(artifact=self.artifact)
+        self.assertEqual(outbox_event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        event = AuditEvent.objects.get(
+            event_type="artifact.scan.integrity_failed",
+            target_id=str(self.artifact.pk),
+        )
+        self.assertEqual(event.metadata["reason"], reason)
+
+    def test_snapshot_creation_enospc_is_retryable_infrastructure_failure(self):
+        scanner = RecordingScanner()
+        with patch(
+            "apps.intake.management.commands.scan_quarantine.tempfile.SpooledTemporaryFile",
+            side_effect=OSError(errno.ENOSPC, "private temporary path"),
+        ):
+            state = self.scan_with(scanner)
+
+        self.assertRetryableInfrastructureFailure(
+            state, scanner, "verification_unavailable"
+        )
+
+    def test_snapshot_write_enospc_is_retryable_infrastructure_failure(self):
+        class NoSpaceSnapshot:
+            def write(self, value):
+                raise OSError(errno.ENOSPC, "private temporary path")
+
+            def close(self):
+                pass
+
+        scanner = RecordingScanner()
+        with patch(
+            "apps.intake.management.commands.scan_quarantine.tempfile.SpooledTemporaryFile",
+            return_value=NoSpaceSnapshot(),
+        ):
+            state = self.scan_with(scanner)
+
+        self.assertRetryableInfrastructureFailure(
+            state, scanner, "verification_unavailable"
+        )
+
+    @override_settings(SDIX_MAX_UPLOAD_BYTES=4)
+    def test_size_limit_violation_remains_terminal_integrity_failure(self):
+        scanner = RecordingScanner()
+
+        state = self.scan_with(scanner)
+
+        self.assert_integrity_failure(state, scanner, "size_limit_exceeded")
+
+    def test_storage_verification_retry_exhaustion_is_bounded(self):
+        event = ArtifactScanOutboxEvent.objects.get(artifact=self.artifact)
+        event.worker_attempts = 2
+        event.save(update_fields=["worker_attempts"])
+        scanner = RecordingScanner()
+        with patch.object(
+            self.artifact.file.storage,
+            "open",
+            side_effect=OSError(errno.EIO, "private storage backend detail"),
+        ):
+            state = self.scan_with(scanner)
+
+        self.assertEqual(state, Artifact.State.FAILED)
+        self.assertEqual(scanner.contents, [])
+        event.refresh_from_db()
+        self.assertEqual(event.worker_attempts, 3)
+        self.assertEqual(event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        self.assertEqual(
+            event.last_error,
+            "storage_verification_attempts_exhausted",
+        )
+        audit = AuditEvent.objects.get(
+            event_type="artifact.scan.storage_verification_failed",
+            target_id=str(self.artifact.pk),
+        )
+        self.assertEqual(audit.metadata["status"], "failed")
+        self.assertNotIn("private storage backend detail", str(audit.metadata))
 
     def test_integrity_failure_cannot_transition_to_clean_or_approved(self):
         self.replace_stored_object(b"x" * len(self.raw))
@@ -190,6 +318,30 @@ class ArtifactScanIntegrityTests(TestCase):
         self.assertEqual(event.metadata["reason"], reason)
         self.assertNotIn(self.artifact.file.name, str(event.metadata))
         self.assertNotIn("private storage path", str(event.metadata))
+
+    def assertRetryableInfrastructureFailure(self, state, scanner, reason):
+        self.assertEqual(state, Artifact.State.FAILED)
+        self.assertEqual(scanner.contents, [])
+        self.artifact.refresh_from_db()
+        self.assertEqual(self.artifact.state, Artifact.State.FAILED)
+        self.assertEqual(
+            self.artifact.scan_details,
+            {
+                "error_type": "artifact_storage_verification_failed",
+                "reason": reason,
+            },
+        )
+        outbox_event = ArtifactScanOutboxEvent.objects.get(artifact=self.artifact)
+        self.assertEqual(outbox_event.status, ArtifactScanOutboxEvent.Status.PENDING)
+        self.assertEqual(outbox_event.last_error, "storage_verification_failed")
+        event = AuditEvent.objects.get(
+            event_type="artifact.scan.storage_verification_retrying",
+            target_id=str(self.artifact.pk),
+        )
+        self.assertEqual(event.metadata["status"], "retrying")
+        self.assertEqual(event.metadata["reason"], reason)
+        self.assertNotIn(self.artifact.file.name, str(event.metadata))
+        self.assertNotIn("private", str(event.metadata))
 
 
 class RecordingScanner:

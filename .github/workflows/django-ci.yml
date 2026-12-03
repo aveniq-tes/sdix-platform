@@ -2,7 +2,7 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings, fix/intake-storage-integrity-rearm]
+    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings, fix/intake-storage-integrity-rearm, fix/intake-rearm-audit-hardening]
   pull_request:
     branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol]
 
@@ -67,7 +67,7 @@ jobs:
             echo '::error::PostgreSQL concurrency tests were skipped.'
             exit 1
           fi
-          for test_name in test_concurrent_dispatchers_publish_a_reserved_event_once test_dispatcher_does_not_lock_the_artifact_row test_worker_rechecks_lease_after_waiting_for_outbox_lock test_concurrent_dead_event_rearms_are_serialized test_rearm_racing_with_active_scan_and_stale_recovery_is_fenced; do
+          for test_name in test_concurrent_dispatchers_publish_a_reserved_event_once test_dispatcher_does_not_lock_the_artifact_row test_worker_rechecks_lease_after_waiting_for_outbox_lock test_concurrent_dead_event_rearms_are_serialized test_rearm_racing_with_active_scan_and_stale_recovery_is_fenced test_owner_rearm_does_not_lock_auth_user_row; do
             if ! grep -Fq "$test_name" /tmp/sdix-postgres-concurrency.log; then
               echo "::error::Expected PostgreSQL regression test did not execute: $test_name"
               exit 1

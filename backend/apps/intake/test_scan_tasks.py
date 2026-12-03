@@ -40,6 +40,12 @@ class QuarantineScanOutboxTests(TestCase):
             username="scan-outbox-owner",
             password="Strong-password-123",
         )
+        executing_identity = patch(
+            "apps.intake.management.commands.scan_quarantine.get_executing_operator_username",
+            return_value=self.user.username,
+        )
+        executing_identity.start()
+        self.addCleanup(executing_identity.stop)
         self.organization = Organization.objects.create(
             name="Scan Outbox Lab",
             slug="scan-outbox-lab",
@@ -153,7 +159,6 @@ class QuarantineScanOutboxTests(TestCase):
                 call_command(
                     "scan_quarantine",
                     rearm_dead_event=str(self.event.pk),
-                    operator=self.user.username,
                     reason="Reviewed scanner dead letter",
                 )
 
@@ -192,18 +197,29 @@ class QuarantineScanOutboxTests(TestCase):
             role=Membership.Role.MEMBER,
         )
 
-        with self.assertRaises(CommandError):
+        with patch(
+            "apps.intake.management.commands.scan_quarantine.get_executing_operator_username",
+            return_value=member.username,
+        ):
+            with self.assertRaises(CommandError):
+                call_command(
+                    "scan_quarantine",
+                    rearm_dead_event=str(self.event.pk),
+                    reason="Unauthorized retry",
+                )
+        with patch(
+            "apps.intake.management.commands.scan_quarantine.get_executing_operator_username",
+            return_value=None,
+        ), self.assertRaises(CommandError):
             call_command(
                 "scan_quarantine",
                 rearm_dead_event=str(self.event.pk),
-                operator=member.username,
-                reason="Unauthorized retry",
+                reason="Missing executing identity",
             )
         with self.assertRaises(CommandError):
             call_command(
                 "scan_quarantine",
                 rearm_dead_event=str(self.event.pk),
-                operator=self.user.username,
                 reason="",
             )
         self.user.is_active = False
@@ -212,12 +228,99 @@ class QuarantineScanOutboxTests(TestCase):
             call_command(
                 "scan_quarantine",
                 rearm_dead_event=str(self.event.pk),
-                operator=self.user.username,
                 reason="Owner account is inactive",
             )
 
         self.event.refresh_from_db()
         self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        self.assertFalse(
+            AuditEvent.objects.filter(
+                event_type="artifact.scan.dead_letter_rearmed",
+                target_id=str(self.artifact.pk),
+            ).exists()
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                event_type="artifact.scan.dead_letter_rearm_denied",
+                target_id=str(self.artifact.pk),
+                actor__isnull=True,
+            ).exists()
+        )
+
+    def test_rearm_preserves_previous_error_and_ticket_in_audit(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.last_error = "scanner_failed_previous_reason"
+        self.event.save(update_fields=["status", "last_error"])
+
+        call_command(
+            "scan_quarantine",
+            rearm_dead_event=str(self.event.pk),
+            reason="Operator reviewed storage and scanner outage",
+            ticket="INC-54-123",
+        )
+
+        audit = AuditEvent.objects.get(
+            event_type="artifact.scan.dead_letter_rearmed",
+            target_id=str(self.artifact.pk),
+        )
+        self.assertEqual(audit.actor, self.user)
+        self.assertEqual(
+            audit.metadata["previous_last_error"],
+            "scanner_failed_previous_reason",
+        )
+        self.assertEqual(audit.metadata["ticket"], "INC-54-123")
+        self.assertEqual(audit.metadata["service_identity"], self.user.username)
+
+    def test_rearm_rejects_arbitrary_operator_and_unicode_formatting(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.save(update_fields=["status"])
+
+        with self.assertRaises(CommandError):
+            call_command(
+                "scan_quarantine",
+                rearm_dead_event=str(self.event.pk),
+                reason="Valid reason",
+                operator="arbitrary-username",
+            )
+        with self.assertRaises(CommandError):
+            call_command(
+                "scan_quarantine",
+                rearm_dead_event=str(self.event.pk),
+                reason="Hidden \u202e override",
+            )
+
+        self.assertEqual(
+            self.event.__class__.objects.get(pk=self.event.pk).status,
+            ArtifactScanOutboxEvent.Status.DEAD,
+        )
+        denied = AuditEvent.objects.get(
+            event_type="artifact.scan.dead_letter_rearm_denied",
+            target_id=str(self.artifact.pk),
+        )
+        self.assertIsNone(denied.actor)
+        self.assertEqual(denied.metadata["reason"], "operator_assertion_mismatch")
+
+    def test_rearm_state_and_audit_roll_back_together(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.attempts = 7
+        self.event.last_error = "broker_dispatch_failed"
+        self.event.save(update_fields=["status", "attempts", "last_error"])
+
+        with patch(
+            "apps.intake.management.commands.scan_quarantine.record_event",
+            side_effect=RuntimeError("audit insert failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "audit insert failed"):
+                call_command(
+                    "scan_quarantine",
+                    rearm_dead_event=str(self.event.pk),
+                    reason="Reviewed scanner dead letter",
+                )
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.DEAD)
+        self.assertEqual(self.event.attempts, 7)
+        self.assertEqual(self.event.last_error, "broker_dispatch_failed")
         self.assertFalse(
             AuditEvent.objects.filter(
                 event_type="artifact.scan.dead_letter_rearmed",
@@ -233,14 +336,12 @@ class QuarantineScanOutboxTests(TestCase):
         call_command(
             "scan_quarantine",
             rearm_dead_event=str(self.event.pk),
-            operator=self.user.username,
             reason="Reviewed scanner dead letter",
         )
         with self.assertRaises(CommandError):
             call_command(
                 "scan_quarantine",
                 rearm_dead_event=str(self.event.pk),
-                operator=self.user.username,
                 reason="Duplicate retry",
             )
 
@@ -262,7 +363,6 @@ class QuarantineScanOutboxTests(TestCase):
         call_command(
             "scan_quarantine",
             rearm_dead_event=str(self.event.pk),
-            operator=self.user.username,
             reason="Reviewed scanner dead letter",
         )
 
@@ -610,6 +710,12 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
         self.user = User.objects.create_user(
             username="postgres-scan-owner", password="Strong-password-123"
         )
+        executing_identity = patch(
+            "apps.intake.management.commands.scan_quarantine.get_executing_operator_username",
+            return_value=self.user.username,
+        )
+        executing_identity.start()
+        self.addCleanup(executing_identity.stop)
         organization = Organization.objects.create(name="PG scan lab", slug="pg-scan-lab")
         Membership.objects.create(organization=organization, user=self.user, role="owner")
         dataset = Dataset.objects.create(
@@ -802,7 +908,6 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
                 start.wait(timeout=10)
                 rearm_dead_event(
                     self.event.pk,
-                    self.user.username,
                     "Concurrent operator review",
                 )
             except CommandError:
@@ -920,7 +1025,6 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
                 start.wait(timeout=10)
                 rearm_dead_event(
                     self.event.pk,
-                    self.user.username,
                     "Reviewed stale scan dead letter",
                 )
                 outcomes["rearm"] = "rearmed"
@@ -986,3 +1090,63 @@ class PostgreSQLDispatchConcurrencyTests(TransactionTestCase):
                 ).count(),
                 0,
             )
+
+    def test_owner_rearm_does_not_lock_auth_user_row(self):
+        self.event.status = ArtifactScanOutboxEvent.Status.DEAD
+        self.event.save(update_fields=["status"])
+        user_locked = Event()
+        release_user = Event()
+        rearm_finished = Event()
+        errors = []
+
+        def hold_user_lock():
+            close_old_connections()
+            try:
+                with transaction.atomic():
+                    User.objects.select_for_update().get(pk=self.user.pk)
+                    user_locked.set()
+                    if not release_user.wait(timeout=10):
+                        raise AssertionError("User lock holder was not released.")
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        def rearm():
+            close_old_connections()
+            try:
+                with patch(
+                    "apps.intake.management.commands.scan_quarantine.record_event"
+                ):
+                    rearm_dead_event(
+                        self.event.pk,
+                        "Reviewed owner authorization",
+                    )
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                rearm_finished.set()
+                connections.close_all()
+
+        lock_holder = Thread(target=hold_user_lock)
+        rearm_thread = Thread(target=rearm)
+        try:
+            lock_holder.start()
+            self.assertTrue(user_locked.wait(timeout=5))
+            rearm_thread.start()
+            self.assertTrue(
+                rearm_finished.wait(timeout=3),
+                "Re-arm unexpectedly waited on the auth_user row.",
+            )
+        finally:
+            release_user.set()
+            if lock_holder.ident is not None:
+                lock_holder.join(timeout=10)
+            if rearm_thread.ident is not None:
+                rearm_thread.join(timeout=10)
+
+        self.assertFalse(lock_holder.is_alive())
+        self.assertFalse(rearm_thread.is_alive())
+        self.assertEqual(errors, [])
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, ArtifactScanOutboxEvent.Status.PENDING)
