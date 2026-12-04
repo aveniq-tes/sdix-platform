@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
@@ -7,7 +9,11 @@ from rest_framework.test import APIClient
 
 from apps.authn.services import create_api_key
 from apps.organizations.models import Membership, Organization
-from apps.projects.models import ResearchProject
+from apps.datasets.models import Dataset, DatasetVersion
+from apps.evidence.models import EvidenceItem
+from apps.policy.models import AccessGrant, GrantEvent
+from apps.policy.services import change_grant_lifecycle, create_grant
+from apps.projects.models import ProjectDataset, ResearchProject
 from apps.research_activity.models import ReproducibilitySnapshot
 from .models import ExecutionEnvironment, ResearchExecution
 
@@ -22,11 +28,61 @@ class ResearchExecutionPlanningTests(TestCase):
         self.project = ResearchProject.objects.create(
             organization=self.org, title="Rainfall analysis", created_by=self.user,
         )
-        manifest = {"schema_version": "sdix.research-manifest.v1", "project": {"id": str(self.project.pk)}}
+        dataset = Dataset.objects.create(
+            organization=self.org, name="Rainfall dataset", created_by=self.user,
+        )
+        dataset_version = DatasetVersion.objects.create(
+            dataset=dataset, version_number=1, label="v1", created_by=self.user,
+        )
+        ProjectDataset.objects.create(
+            project=self.project,
+            dataset_version=dataset_version,
+            added_by=self.user,
+            purpose="research_analysis",
+        )
+        manifest = {
+            "schema_version": "sdix.research-manifest.v1",
+            "project": {"id": str(self.project.pk)},
+            "dataset_versions": [{"version_id": str(dataset_version.pk)}],
+        }
         self.snapshot = ReproducibilitySnapshot.objects.create(
             project=self.project, sequence=1, manifest=manifest,
             manifest_sha256=ReproducibilitySnapshot.digest_manifest(manifest), created_by=self.user,
         )
+        approver = User.objects.create_user(
+            username="execution-grant-approver",
+            password="Strong-password-123",
+        )
+        Membership.objects.create(
+            organization=self.org, user=approver, role=Membership.Role.ADMIN,
+        )
+        evidence = EvidenceItem.objects.create(
+            organization=self.org,
+            dataset=dataset,
+            dataset_version=dataset_version,
+            kind=EvidenceItem.Kind.REVIEW_NOTE,
+            title="Execution authorization evidence",
+            created_by=approver,
+        )
+        grant = create_grant(
+            organization=self.org,
+            actor=self.user,
+            dataset=dataset,
+            dataset_version=dataset_version,
+            subject_user=self.user,
+            action="research.execute",
+            purpose="research_analysis",
+            basis="Independent approval for the test research execution.",
+            evidence_item=evidence,
+        )
+        change_grant_lifecycle(
+            grant=grant,
+            event_type=GrantEvent.EventType.APPROVED,
+            actor=approver,
+            reason="Independent test approval",
+        )
+        self.research_grant = grant
+        self.research_grant_approver = approver
         self.client = APIClient()
         self.client.force_authenticate(self.user)
         self.environment_url = f"/api/v1/projects/{self.project.pk}/execution-environments/"
@@ -205,6 +261,24 @@ class ExecutionQueueControlPlaneTests(ResearchExecutionPlanningTests):
         self.assertEqual(second.status_code, 400)
         self.assertEqual(ExecutionAttempt.objects.filter(execution=execution).count(), 1)
 
+    def test_queue_and_attempt_roll_back_if_audit_event_persistence_fails(self):
+        from .models import ExecutionAttempt, ExecutionEvent
+        execution = self.create_planned_execution()
+        url = f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/"
+
+        with patch(
+            "apps.research_execution.queue_views.record_event",
+            side_effect=RuntimeError("audit unavailable"),
+        ) as audit_write:
+            with self.assertRaisesRegex(RuntimeError, "audit unavailable"):
+                self.client.post(url, {}, format="json")
+            audit_write.assert_called_once()
+
+        execution.refresh_from_db()
+        self.assertEqual(execution.state, ResearchExecution.State.PLANNED)
+        self.assertFalse(ExecutionAttempt.objects.filter(execution=execution).exists())
+        self.assertFalse(ExecutionEvent.objects.filter(execution=execution).exists())
+
     def test_auditor_cannot_queue_execution(self):
         execution = self.create_planned_execution()
         auditor = User.objects.create_user(username="queue-auditor", password="Strong-test-password-123")
@@ -217,6 +291,87 @@ class ExecutionQueueControlPlaneTests(ResearchExecutionPlanningTests):
         self.assertEqual(response.status_code, 403)
         execution.refresh_from_db()
         self.assertEqual(execution.state, ResearchExecution.State.PLANNED)
+
+    def test_revoked_research_grant_denies_queue_without_attempt(self):
+        from apps.policy.models import GrantEvent
+        from .models import ExecutionAttempt
+
+        change_grant_lifecycle(
+            grant=self.research_grant,
+            event_type=GrantEvent.EventType.REVOKED,
+            actor=self.research_grant_approver,
+            reason="Revoked for test",
+        )
+        execution = self.create_planned_execution()
+        response = self.client.post(
+            f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/",
+            {"purpose": "research_analysis"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        execution.refresh_from_db()
+        self.assertEqual(execution.state, ResearchExecution.State.PLANNED)
+        self.assertFalse(ExecutionAttempt.objects.filter(execution=execution).exists())
+
+    def test_claim_and_start_revalidate_authorization_and_lease(self):
+        from .models import ExecutionAttempt
+        from .services import (
+            claim_research_execution_attempt,
+            start_research_execution_attempt,
+        )
+
+        execution = self.create_planned_execution()
+        queued, attempt = __import__(
+            "apps.research_execution.services",
+            fromlist=["queue_execution"],
+        ).queue_execution(
+            execution.pk,
+            self.user,
+            purpose="research_analysis",
+        )
+        claimed = claim_research_execution_attempt(
+            attempt.pk,
+            self.user,
+            "research_analysis",
+            "test-executor",
+            "test-lease-token",
+        )
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.state, ExecutionAttempt.State.CLAIMED)
+
+        started = start_research_execution_attempt(
+            attempt.pk,
+            self.user,
+            "research_analysis",
+            "test-executor",
+            "test-lease-token",
+        )
+        self.assertIsNotNone(started)
+        self.assertEqual(started.state, ExecutionAttempt.State.RUNNING)
+
+    def test_revocation_denies_future_attempt_revalidation(self):
+        from apps.policy.models import GrantEvent
+        from .models import ExecutionAttempt
+        from .services import revalidate_research_execution_authorization
+
+        execution = self.create_planned_execution()
+        url = f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/"
+        response = self.client.post(url, {"purpose": "research_analysis"}, format="json")
+        self.assertEqual(response.status_code, 202)
+        attempt = ExecutionAttempt.objects.get(execution=execution)
+
+        change_grant_lifecycle(
+            grant=self.research_grant,
+            event_type=GrantEvent.EventType.REVOKED,
+            actor=self.research_grant_approver,
+            reason="Revoked before dispatch",
+        )
+        decision = revalidate_research_execution_authorization(
+            attempt.pk,
+            self.user,
+            "research_analysis",
+        )
+        self.assertIsNone(decision)
 
     def test_attempt_inputs_are_immutable_and_terminal_attempt_cannot_be_modified(self):
         from .models import ExecutionAttempt

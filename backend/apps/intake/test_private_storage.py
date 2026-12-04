@@ -3,6 +3,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.files.base import ContentFile
@@ -52,13 +53,24 @@ class QuarantineStorageTests(SimpleTestCase):
             with self.make_storage(root, static_root):
                 storage = QuarantineStorage()
                 name = "organizations/17/datasets/23/versions/31/object.csv"
-                saved_name = storage._save(name, ContentFile(b"private data"))
+                with patch("apps.intake.storage.os.chmod", wraps=os.chmod) as chmod:
+                    saved_name = storage._save(name, ContentFile(b"private data"))
                 stored_path = Path(storage.path(saved_name))
 
                 self.assertTrue(stored_path.is_file())
-                self.assertEqual(os.stat(root).st_mode & 0o777, 0o700)
-                self.assertEqual(os.stat(root / "organizations").st_mode & 0o777, 0o700)
-                self.assertEqual(os.stat(stored_path).st_mode & 0o777, 0o600)
+                requested_modes = {
+                    (Path(call.args[0]), call.args[1])
+                    for call in chmod.call_args_list
+                }
+                self.assertIn((root.resolve(), 0o700), requested_modes)
+                self.assertIn((root.resolve() / "organizations", 0o700), requested_modes)
+                self.assertIn((stored_path, 0o600), requested_modes)
+                if os.name != "nt":
+                    self.assertEqual(os.stat(root).st_mode & 0o777, 0o700)
+                    self.assertEqual(
+                        os.stat(root / "organizations").st_mode & 0o777, 0o700
+                    )
+                    self.assertEqual(os.stat(stored_path).st_mode & 0o777, 0o600)
                 with self.assertRaises(ValueError):
                     storage.url(saved_name)
 
@@ -76,7 +88,22 @@ class QuarantineStorageTests(SimpleTestCase):
             real_root = base / "real-private"
             real_root.mkdir()
             link_root = base / "private-link"
-            link_root.symlink_to(real_root, target_is_directory=True)
+            try:
+                link_root.symlink_to(real_root, target_is_directory=True)
+            except OSError:
+                if os.name != "nt":
+                    raise
+                link_root.mkdir()
+                with self.make_storage(link_root, base / "static"):
+                    with patch(
+                        "apps.intake.storage.Path.is_symlink",
+                        autospec=True,
+                        side_effect=lambda path: path == link_root,
+                    ) as is_symlink:
+                        with self.assertRaises(ImproperlyConfigured):
+                            QuarantineStorage()
+                        is_symlink.assert_called_once_with(link_root)
+                return
             with self.make_storage(link_root, base / "static"):
                 with self.assertRaises(ImproperlyConfigured):
                     QuarantineStorage()

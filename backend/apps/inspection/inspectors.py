@@ -1,4 +1,6 @@
 import csv
+import hashlib
+import hmac
 import io
 import json
 import math
@@ -106,6 +108,11 @@ def inspect_artifact(artifact):
     if artifact.byte_size>MAX_BYTES: raise InspectionError('inspection_size_limit_exceeded')
     with artifact.file.open('rb') as raw:
         content=raw.read(MAX_BYTES+1)
+    if len(content)!=artifact.byte_size:
+        raise InspectionError('artifact_size_mismatch')
+    digest=hashlib.sha256(content).hexdigest()
+    if not hmac.compare_digest(digest,artifact.checksum_sha256.lower()):
+        raise InspectionError('artifact_checksum_mismatch')
     if len(content)>MAX_BYTES: raise InspectionError('inspection_size_limit_exceeded')
     if artifact.detected_format=='csv':
         try: text=content.decode('utf-8-sig')
@@ -143,6 +150,9 @@ def inspect_artifact(artifact):
         if key in seen: duplicates+=1
         else: seen.add(key)
     summary,findings=_profile(columns,rows,duplicates,artifact.detected_format)
+    summary['verified_sha256']=digest
+    summary['verified_byte_size']=len(content)
+    summary['verified_storage_key']=artifact.file.name
     if duplicates:
         findings.append(_finding('quality.duplicate_rows','data_quality','medium','Duplicate rows detected',f'{duplicates} records are exact duplicates.','Review whether duplicates are expected or indicate repeated collection.',{'duplicate_count':duplicates}))
     if not rows:

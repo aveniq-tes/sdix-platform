@@ -1,11 +1,18 @@
 import re
+from threading import Lock
 
+from django.db import transaction
 from django.db.models import OuterRef, Prefetch, Q, Subquery
 from django.utils import timezone
 
 from apps.organizations.models import Membership
 from apps.audit.services import record_event
-from .models import AccessGrant, GrantEvent, PolicyDecision
+from .locking import acquire_grant_scope_lock
+from .models import (
+    AccessGrant,
+    GrantEvent,
+    PolicyDecision,
+)
 
 POLICY_VERSION = "sdix-policy-0.2"
 BASELINE = {
@@ -291,12 +298,58 @@ def simulate_access(*, actor, dataset, action, purpose, dataset_version=None, ex
     )
 
 
+def _lock_settled_grant_selection(*, actor, dataset, action, purpose, dataset_version):
+    """Lock each selected grant until the evaluation selection is stable.
+
+    The scope advisory lock in ``evaluate_access`` already excludes application
+    grant lifecycle writes.  Locking the final row as well defends against code
+    paths that mutate a grant without taking the scope lock, and the bounded
+    re-evaluation detects a selection change caused by any such writer.
+    """
+    preview = simulate_access(
+        actor=actor,
+        dataset=dataset,
+        action=action,
+        purpose=purpose,
+        dataset_version=dataset_version,
+    )
+    locked_grant_ids = set()
+    while True:
+        matched_grant = preview["_matched_grant"]
+        if matched_grant is None or matched_grant.pk in locked_grant_ids:
+            return preview
+        AccessGrant.objects.select_for_update().get(pk=matched_grant.pk)
+        locked_grant_ids.add(matched_grant.pk)
+        refreshed = simulate_access(
+            actor=actor,
+            dataset=dataset,
+            action=action,
+            purpose=purpose,
+            dataset_version=dataset_version,
+        )
+        preview = refreshed
+        refreshed_matched = refreshed["_matched_grant"]
+        if refreshed_matched is None or refreshed_matched.pk == matched_grant.pk:
+            return preview
+
+
+@transaction.atomic
 def evaluate_access(*, actor, dataset, action, purpose, dataset_version=None, request=None):
     """
     Persist an authorization decision using the same evaluator as simulation.
     Protected operations must call this at their execution point.
+
+    The grant search scope is serialized before selection.  The decision and
+    its audit event commit in the same transaction, and the scope lock is held
+    until the caller's protected-operation transaction commits.
     """
-    preview = simulate_access(
+    acquire_grant_scope_lock(
+        organization_id=dataset.organization_id,
+        dataset_id=dataset.pk,
+        action=action,
+        purpose=purpose,
+    )
+    preview = _lock_settled_grant_selection(
         actor=actor,
         dataset=dataset,
         action=action,
@@ -330,3 +383,138 @@ def evaluate_access(*, actor, dataset, action, purpose, dataset_version=None, re
         metadata={"status": "allowed" if decision.allowed else "denied"},
     )
     return decision
+
+
+def _grant_persistence_operations():
+    """Build audited grant operations with a closure-private authority.
+
+    The registry and the issue/discard helpers are local to this factory, so no
+    module-level function or dictionary can mint a valid persistence
+    authorization.  The only verifier exported to the models is consume-only.
+    This is an application-level boundary: privileged same-process code that
+    deliberately introspects closures or monkey-patches this module is outside
+    its threat model.
+    """
+    registry = {}
+    registry_lock = Lock()
+
+    def issue(*, model, instance, operation):
+        capability = object()
+        with registry_lock:
+            registry[capability] = {
+                "model": model,
+                "instance": instance,
+                "operation": operation,
+            }
+        return capability
+
+    def consume(capability, *, model, instance, operation):
+        """Consume an authorization for one exact model instance and operation."""
+        try:
+            with registry_lock:
+                binding = registry.get(capability)
+                if (
+                    binding is None
+                    or binding["model"] is not model
+                    or binding["instance"] is not instance
+                    or binding["operation"] != operation
+                ):
+                    if binding is not None:
+                        registry.pop(capability, None)
+                    return False
+                registry.pop(capability, None)
+                return True
+        except TypeError:
+            return False
+
+    def discard(capability):
+        with registry_lock:
+            registry.pop(capability, None)
+
+    @transaction.atomic
+    def create_grant(*, organization, actor, request=None, **fields):
+        """Create a pending grant through the serialized lifecycle boundary.
+
+        The advisory scope lock is taken before the row is written.  Model-level
+        validation still runs, and the audit event commits in the same
+        transaction as the grant.  Persistence authorization is registered only
+        for this specific grant object and service operation.
+        """
+        dataset = fields["dataset"]
+        acquire_grant_scope_lock(
+            organization_id=organization.pk,
+            dataset_id=dataset.pk,
+            action=fields["action"],
+            purpose=fields["purpose"],
+        )
+        grant = AccessGrant(organization=organization, grantor=actor, **fields)
+        authorization = issue(
+            model=AccessGrant,
+            instance=grant,
+            operation="create_grant",
+        )
+        try:
+            grant.save(_policy_persistence_capability=authorization)
+        finally:
+            discard(authorization)
+        record_event(
+            organization=organization,
+            actor=actor,
+            event_type="grant.created",
+            target_type="access_grant",
+            target_id=grant.pk,
+            request=request,
+            metadata={"status": "pending"},
+        )
+        return grant
+
+    @transaction.atomic
+    def change_grant_lifecycle(*, grant, event_type, actor, reason, request=None):
+        """Append a validated lifecycle event and its audit evidence atomically.
+
+        The scope lock is shared with ``evaluate_access`` and grant creation.
+        The event model revalidates the transition while holding the grant row
+        lock, so a stale serializer decision cannot be applied.  Persistence
+        authorization is registered only for this specific event object and
+        service operation.
+        """
+        acquire_grant_scope_lock(
+            organization_id=grant.organization_id,
+            dataset_id=grant.dataset_id,
+            action=grant.action,
+            purpose=grant.purpose,
+        )
+        event = GrantEvent(
+            grant=grant,
+            event_type=event_type,
+            actor=actor,
+            reason=reason,
+        )
+        authorization = issue(
+            model=GrantEvent,
+            instance=event,
+            operation="change_grant_lifecycle",
+        )
+        try:
+            event.save(_policy_persistence_capability=authorization)
+        finally:
+            discard(authorization)
+        record_event(
+            organization=grant.organization,
+            actor=actor,
+            event_type=f"grant.{event.event_type}",
+            target_type="grant_event",
+            target_id=event.pk,
+            request=request,
+            metadata={"status": event.event_type},
+        )
+        return event
+
+    return create_grant, change_grant_lifecycle, consume
+
+
+(
+    create_grant,
+    change_grant_lifecycle,
+    _consume_grant_persistence_authorization,
+) = _grant_persistence_operations()

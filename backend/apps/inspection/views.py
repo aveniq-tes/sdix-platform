@@ -74,7 +74,16 @@ class InspectionRunListCreateView(generics.GenericAPIView):
         artifact=version.artifacts.filter(state=Artifact.State.CLEAN).order_by('-created_at').first()
         if not artifact: raise PermissionDenied('A scanner-clean artifact is required before inspection.')
         with transaction.atomic():
-            run=InspectionRun.objects.create(organization=dataset.organization,dataset_version=version,artifact=artifact,requested_by=request.user,config={'max_bytes':20*1024*1024,'max_records':25000})
+            run=InspectionRun.objects.create(
+                organization=dataset.organization,
+                dataset_version=version,
+                artifact=artifact,
+                requested_by=request.user,
+                config={'max_bytes':20*1024*1024,'max_records':25000},
+                artifact_storage_key=artifact.file.name,
+                artifact_checksum_sha256=artifact.checksum_sha256,
+                artifact_byte_size=artifact.byte_size,
+            )
             record_event(organization=dataset.organization,actor=request.user,event_type='inspection.created',target_type='inspection_run',target_id=run.pk,request=request,metadata={'status':'queued'})
             # Save the dispatch instruction in the same transaction as the run.
             InspectionOutboxEvent.objects.create(

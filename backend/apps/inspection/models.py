@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -23,6 +25,12 @@ class InspectionRun(models.Model):
     summary=models.JSONField(default=dict,blank=True)
     error_code=models.CharField(max_length=80,blank=True)
     attempt_count=models.PositiveSmallIntegerField(default=0)
+    artifact_storage_key=models.CharField(max_length=512,blank=True)
+    artifact_checksum_sha256=models.CharField(max_length=64,blank=True)
+    artifact_byte_size=models.PositiveBigIntegerField(null=True,blank=True)
+    verified_sha256=models.CharField(max_length=64,blank=True)
+    verified_byte_size=models.PositiveBigIntegerField(null=True,blank=True)
+    lease_token=models.UUIDField(null=True,blank=True,editable=False)
     created_at=models.DateTimeField(auto_now_add=True)
     started_at=models.DateTimeField(null=True,blank=True)
     finished_at=models.DateTimeField(null=True,blank=True)
@@ -37,12 +45,25 @@ class InspectionRun(models.Model):
         else:
             old=type(self).objects.filter(pk=self.pk).first()
             if not old: raise ValidationError('Inspection run not found.')
-            immutable=['organization_id','dataset_version_id','artifact_id','requested_by_id','config','created_at']
+            immutable=['organization_id','dataset_version_id','artifact_id','requested_by_id','config','artifact_storage_key','artifact_checksum_sha256','artifact_byte_size','created_at']
             if any(getattr(old,f)!=getattr(self,f) for f in immutable): raise ValidationError('Inspection run inputs are immutable.')
+            if old.verified_sha256 and self.verified_sha256!=old.verified_sha256: raise ValidationError('Verified SHA-256 provenance is immutable.')
+            if old.verified_byte_size is not None and self.verified_byte_size!=old.verified_byte_size: raise ValidationError('Verified byte-size provenance is immutable.')
             allowed={self.State.QUEUED:{self.State.RUNNING,self.State.FAILED,self.State.CANCELLED},self.State.RUNNING:{self.State.COMPLETED,self.State.FAILED,self.State.CANCELLED},self.State.COMPLETED:set(),self.State.FAILED:set(),self.State.CANCELLED:set()}
             if old.state!=self.state and self.state not in allowed.get(old.state,set()): raise ValidationError('Invalid inspection run transition.')
         super().save(*args,**kwargs)
     def delete(self,*args,**kwargs): raise ValidationError('Inspection runs are retained.')
+
+def finding_identity_key(*, code, category, locator):
+    identity = json.dumps(
+        {"code": code, "category": category, "locator": locator or {}},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
 
 class Finding(models.Model):
     class Severity(models.TextChoices):
@@ -53,6 +74,7 @@ class Finding(models.Model):
         CRITICAL='critical','Critical'
     id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
     run=models.ForeignKey(InspectionRun,on_delete=models.PROTECT,related_name='findings')
+    identity_key=models.CharField(max_length=64)
     code=models.CharField(max_length=80)
     category=models.CharField(max_length=40)
     severity=models.CharField(max_length=12,choices=Severity.choices)
@@ -65,8 +87,18 @@ class Finding(models.Model):
     class Meta:
         ordering=['-created_at']
         indexes=[models.Index(fields=['run','severity'],name='finding_run_severity_idx')]
+        constraints=[
+            models.UniqueConstraint(
+                fields=['run','identity_key'],
+                name='finding_run_identity_unique',
+            ),
+        ]
     def save(self,*args,**kwargs):
         if not self._state.adding: raise ValidationError('Inspector findings are immutable.')
+        expected_identity=finding_identity_key(code=self.code,category=self.category,locator=self.locator)
+        if self.identity_key and self.identity_key!=expected_identity:
+            raise ValidationError('Finding identity must match its code, category, and locator.')
+        self.identity_key=expected_identity
         if self.confidence is not None and not (0<=self.confidence<=1): raise ValidationError('Confidence must be between 0 and 1.')
         super().save(*args,**kwargs)
     def delete(self,*args,**kwargs): raise ValidationError('Findings are retained.')

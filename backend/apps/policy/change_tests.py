@@ -5,6 +5,7 @@ from apps.organizations.models import Membership,Organization
 from apps.datasets.models import Dataset,DatasetVersion
 from apps.evidence.models import EvidenceItem
 from .models import AccessGrant,GrantEvent,PolicyDecision,PolicyChangeSimulation
+from .services import change_grant_lifecycle,create_grant
 User=get_user_model()
 class PolicyChangeSimulationTests(TestCase):
  def setUp(self):
@@ -23,8 +24,8 @@ class PolicyChangeSimulationTests(TestCase):
  def evidence(self):
   return EvidenceItem.objects.create(organization=self.org,dataset=self.dataset,kind="agreement_reference",title="Permission evidence",created_by=self.owner)
  def create_active_grant(self,version=None):
-  grant=AccessGrant.objects.create(organization=self.org,dataset=self.dataset,dataset_version=version,subject_organization=self.external_org,action="model.train",purpose="model_training",basis="Test licence",evidence_item=self.evidence(),grantor=self.owner)
-  GrantEvent.objects.create(grant=grant,event_type="approved",actor=self.approver,reason="Approved for test")
+  grant=create_grant(organization=self.org,actor=self.owner,dataset=self.dataset,dataset_version=version,subject_organization=self.external_org,action="model.train",purpose="model_training",basis="Test licence",evidence_item=self.evidence())
+  change_grant_lifecycle(grant=grant,event_type="approved",actor=self.approver,reason="Approved for test")
   return grant
  def post_revoke(self,grant,subject=None,version=None):
   body={"operation":"revoke","dataset":str(self.dataset.pk),"target_grant":str(grant.pk)}
@@ -83,7 +84,7 @@ class PolicyChangeSimulationTests(TestCase):
   foreign=Organization.objects.create(name="Foreign grants",slug="foreign-grants")
   Membership.objects.create(organization=foreign,user=self.owner,role="owner")
   foreign_dataset=Dataset.objects.create(organization=foreign,name="Foreign dataset",created_by=self.owner)
-  grant=AccessGrant.objects.create(organization=foreign,dataset=foreign_dataset,subject_user=self.external,action="model.train",purpose="model_training",basis="x",grantor=self.owner)
+  grant=create_grant(organization=foreign,actor=self.owner,dataset=foreign_dataset,subject_user=self.external,action="model.train",purpose="model_training",basis="x")
   r=self.post_revoke(grant)
   self.assertEqual(r.status_code,400)
  def test_detail_endpoint_retrieves_simulation(self):

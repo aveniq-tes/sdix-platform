@@ -17,7 +17,7 @@ from .serializers import (
     PolicyDecisionSerializer,
     PolicySimulationSerializer,
 )
-from .services import evaluate_access, simulate_access
+from .services import change_grant_lifecycle, create_grant, evaluate_access, simulate_access
 
 
 PRIVILEGED = {
@@ -140,16 +140,11 @@ class OrganizationGrantListCreateView(generics.ListCreateAPIView):
                 "Only owners and admins may create grants."
             )
 
-        grant = serializer.save()
-
-        record_event(
+        serializer.instance = create_grant(
             organization=org,
             actor=self.request.user,
-            event_type="grant.created",
-            target_type="access_grant",
-            target_id=grant.pk,
             request=self.request,
-            metadata={"status": "pending"},
+            **serializer.validated_data,
         )
 
 
@@ -186,25 +181,18 @@ class GrantEventListCreateView(generics.ListCreateAPIView):
             self.request,
             self.kwargs["grant_id"],
         )
-        grant = AccessGrant.objects.select_for_update().get(
-            pk=grant.pk
-        )
 
         if member.role not in ADMIN:
             raise PermissionDenied(
                 "Only owners and admins may change grant lifecycle."
             )
 
-        event = serializer.save()
-
-        record_event(
-            organization=grant.organization,
+        serializer.instance = change_grant_lifecycle(
+            grant=grant,
+            event_type=serializer.validated_data["event_type"],
             actor=self.request.user,
-            event_type=f"grant.{event.event_type}",
-            target_type="grant_event",
-            target_id=event.pk,
+            reason=serializer.validated_data["reason"],
             request=self.request,
-            metadata={"status": event.event_type},
         )
 
 

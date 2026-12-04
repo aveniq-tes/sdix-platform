@@ -68,4 +68,5 @@ urlpatterns = [
     path("api/v1/", include("apps.authn.urls")),
     path("api/v1/", include("apps.readiness.urls")),
     path("api/v1/", include("apps.lineage.urls")),
+    path("api/v1/", include("apps.transformations.urls")),
 ]

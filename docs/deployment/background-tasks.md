@@ -24,7 +24,7 @@ Run these commands from `backend/` after installing the repository's `requiremen
 
 The `inspections` worker is also the operational worker for intake outbox dispatch and stale-scan recovery. Scan execution is routed only to `scanning`, which must have at least one live worker. Beat publishes intake dispatch every 15 seconds and lease recovery every 60 seconds. Run Beat once per deployment; multiple Beat instances can duplicate schedule publications.
 
-The default root Compose profile still starts only Redis and ClamAV. To build and run the actual workers and Beat, configure `DATABASE_URL` (PostgreSQL), `DJANGO_SECRET_KEY`, and matching `SDIX_CONTAINER_UID`/`SDIX_CONTAINER_GID` values in the root `.env`, then run from the repository root:
+The default root Compose profile still starts only Redis and ClamAV. To build and run the actual workers and Beat, configure `DATABASE_URL` (PostgreSQL), `DJANGO_SECRET_KEY`, and matching `SDIX_CONTAINER_UID`/`SDIX_CONTAINER_GID` values in the root `../../backend/.env`, then run from the repository root:
 
     docker compose --profile workers up -d --build celery-operations-worker celery-scanning-worker celery-beat
 

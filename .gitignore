@@ -19,6 +19,9 @@ staticfiles/
 .env
 .env.*
 !.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
 
 # Editors / OS
 .vscode/
@@ -33,3 +36,9 @@ htmlcov/
 
 # Private dataset quarantine storage
 private_uploads/
+.neon
+node_modules/
+
+.env.postgres-test
+
+.env.postgres-test-runner

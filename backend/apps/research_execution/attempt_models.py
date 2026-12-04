@@ -21,6 +21,14 @@ class ExecutionAttempt(models.Model):
     state = models.CharField(max_length=20, choices=State.choices, default=State.QUEUED)
     snapshot_sha256 = models.CharField(max_length=64)
     environment_sha256 = models.CharField(max_length=64)
+    policy_decision = models.ForeignKey(
+        "policy.PolicyDecision",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="research_execution_attempts",
+    )
+    purpose = models.CharField(max_length=32, blank=True)
     executor_identity = models.CharField(max_length=160, blank=True)
     lease_token_sha256 = models.CharField(max_length=64, blank=True)
     lease_expires_at = models.DateTimeField(null=True, blank=True)
@@ -45,6 +53,17 @@ class ExecutionAttempt(models.Model):
                 raise ValidationError({"snapshot_sha256": "Attempt must use the execution's pinned snapshot."})
             if self.environment_sha256 != self.execution.environment_sha256:
                 raise ValidationError({"environment_sha256": "Attempt must use the execution's pinned environment."})
+            if self.policy_decision_id:
+                if self.policy_decision.organization_id != self.execution.project.organization_id:
+                    raise ValidationError({"policy_decision": "Attempt policy decision must belong to the project organisation."})
+                if self.policy_decision.dataset_version_id not in {
+                    link.dataset_version_id for link in self.execution.project.dataset_links.all()
+                }:
+                    raise ValidationError({"policy_decision": "Attempt policy decision must cover a linked dataset version."})
+                if self.policy_decision.action != "research.execute":
+                    raise ValidationError({"policy_decision": "Attempt policy decision must authorize research execution."})
+                if self.purpose and self.policy_decision.purpose != self.purpose:
+                    raise ValidationError({"policy_decision": "Attempt purpose must match the policy decision."})
 
     def save(self, *args, **kwargs):
         if self._state.adding:
@@ -54,7 +73,7 @@ class ExecutionAttempt(models.Model):
         old = type(self).objects.filter(pk=self.pk).first()
         if old is None:
             raise ValidationError("Execution attempt does not exist.")
-        immutable = ["execution_id", "attempt_number", "snapshot_sha256", "environment_sha256", "created_at"]
+        immutable = ["execution_id", "attempt_number", "snapshot_sha256", "environment_sha256", "policy_decision_id", "purpose", "created_at"]
         if any(getattr(old, field) != getattr(self, field) for field in immutable):
             raise ValidationError("Attempt identity and inputs are immutable.")
         transitions = {

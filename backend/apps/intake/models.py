@@ -106,6 +106,20 @@ class Artifact(models.Model):
                     "Scanner clearance requires a recorded clean scanner result."
                 )
 
+        if not self._state.adding:
+            previous = type(self).objects.filter(pk=self.pk).first()
+            if previous is not None:
+                immutable = [
+                    "dataset_version_id",
+                    "file",
+                    "original_filename",
+                    "detected_format",
+                    "checksum_sha256",
+                    "byte_size",
+                ]
+                if any(getattr(previous, field) != getattr(self, field) for field in immutable):
+                    raise ValidationError("Artifact identity and verified content metadata are immutable.")
+
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):

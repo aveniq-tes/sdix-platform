@@ -1,7 +1,8 @@
-import hashlib,json
+import hashlib, json
 from django.utils import timezone
 from django.db.models import Q
 from apps.intake.models import Artifact
+from apps.intake.integrity import verify_artifact_content
 from apps.inspection.models import InspectionRun,Finding
 from apps.evidence.models import Claim,ClaimAssessment,ClaimEvidenceLink
 from apps.policy.services import simulate_access
@@ -16,6 +17,11 @@ def _latest_assessment(claim):
 def _status(claim):
  assessment=_latest_assessment(claim)
  return assessment.status if assessment else ClaimAssessment.Status.SUBMITTED
+
+def _verify_live_artifact(artifact):
+ """Return (verified, status_code). The object is read only within a bounded limit."""
+ verified,status,_,_=verify_artifact_content(artifact)
+ return verified,status
 
 def _assess_claims(version,required):
  qs=Claim.objects.filter(dataset=version.dataset).filter(Q(dataset_version__isnull=True)|Q(dataset_version=version)).prefetch_related("assessments","evidence_links__evidence")
@@ -50,30 +56,52 @@ def _assess_claims(version,required):
    reviews.append(f"{category}_claim_unresolved");checks.append({"code":f"claim_{category}","passed":False,"status":"unresolved"})
  return checks,refs,missing,reviews
 
-def assess_dataset_readiness(*,version,subject,purpose,declared_context=None):
+def assess_dataset_readiness(*,version,subject,purpose,declared_context=None,artifact=None,inspection_run=None):
  dataset=version.dataset;profile=PROFILES[purpose];action=profile["action"]
  checks=[];refs={"artifact":None,"inspection_run":None,"findings":[],"claims":[],"policy_preview":None}
  blockers=[];reviews=[];missing=[];conditions=[]
- artifact=version.artifacts.order_by("-created_at","-id").first()
+ artifact_was_explicit=artifact is not None
+ artifact=artifact or version.artifacts.order_by("-created_at","-id").first()
  if not artifact:
   missing.append("artifact");checks.append({"code":"artifact_present","passed":False,"status":"missing"})
  else:
-  refs["artifact"]={"id":str(artifact.pk),"sha256":artifact.checksum_sha256,"state":artifact.state,"format":artifact.detected_format,"scanner":artifact.scanner_name,"scanner_version":artifact.scanner_version,"scan_result":artifact.scan_details.get("result")}
+  refs["artifact"]={"id":str(artifact.pk),"storage_key":artifact.file.name,"sha256":artifact.checksum_sha256,"byte_size":artifact.byte_size,"dataset_version_id":str(artifact.dataset_version_id),"state":artifact.state,"format":artifact.detected_format,"scanner":artifact.scanner_name,"scanner_version":artifact.scanner_version,"scan_result":artifact.scan_details.get("result")}
   checks.append({"code":"artifact_present","passed":True,"status":"present"})
+  expected_version=version if artifact_was_explicit else None
+  live_verified,live_status,_,_=verify_artifact_content(artifact,expected_version=expected_version)
+  checks.append({"code":"artifact_live_content_verified","passed":live_verified,"status":live_status})
+  if not live_verified:
+   blockers.append("artifact_"+live_status)
   if artifact.state=="clean" and artifact.scan_details.get("result")=="clean":
    checks.append({"code":"scanner_clean","passed":True,"status":"clean"})
   elif artifact.state in {"rejected","failed"}:
    blockers.append("artifact_scan_rejected_or_failed");checks.append({"code":"scanner_clean","passed":False,"status":artifact.state})
   else:
    blockers.append("artifact_not_scanner_clean");checks.append({"code":"scanner_clean","passed":False,"status":artifact.state})
- run=InspectionRun.objects.filter(dataset_version=version,artifact=artifact).order_by("-created_at","-id").first() if artifact else None
+ run=inspection_run if inspection_run is not None else (
+  InspectionRun.objects.filter(dataset_version=version,artifact=artifact).order_by("-created_at","-id").first()
+  if artifact else None
+ )
  if not run:
   missing.append("inspection_run_for_current_artifact");checks.append({"code":"inspection_completed","passed":False,"status":"missing"})
  elif run.state!="completed":
   (blockers if run.state=="failed" else missing).append("inspection_failed" if run.state=="failed" else "inspection_not_completed")
   checks.append({"code":"inspection_completed","passed":False,"status":run.state})
  else:
-  refs["inspection_run"]={"id":str(run.pk),"inspector":run.inspector_name,"version":run.inspector_version,"summary":run.summary}
+  binding_valid=(run.artifact_id==artifact.pk and run.dataset_version_id==version.pk)
+  binding_valid=binding_valid and artifact.dataset_version_id==version.pk
+  binding_valid=binding_valid and bool(run.verified_sha256) and bool(run.verified_byte_size is not None)
+  binding_valid=binding_valid and run.artifact_storage_key==artifact.file.name
+  binding_valid=binding_valid and run.artifact_checksum_sha256==artifact.checksum_sha256
+  binding_valid=binding_valid and run.artifact_byte_size==artifact.byte_size
+  binding_valid=binding_valid and run.verified_sha256==artifact.checksum_sha256
+  binding_valid=binding_valid and run.verified_byte_size==artifact.byte_size
+  if artifact_was_explicit:
+   binding_valid=binding_valid and run.summary.get("verified_storage_key")==artifact.file.name
+  refs["inspection_run"]={"id":str(run.pk),"artifact_id":str(run.artifact_id),"dataset_version_id":str(run.dataset_version_id),"artifact_storage_key":run.artifact_storage_key,"artifact_checksum_sha256":run.artifact_checksum_sha256,"artifact_byte_size":run.artifact_byte_size,"verified_sha256":run.verified_sha256,"verified_byte_size":run.verified_byte_size,"attempt_count":run.attempt_count,"started_at":run.started_at.isoformat() if run.started_at else None,"finished_at":run.finished_at.isoformat() if run.finished_at else None,"inspector":run.inspector_name,"version":run.inspector_version,"summary":run.summary}
+  if not binding_valid:
+   blockers.append("inspection_artifact_or_version_binding_changed")
+  checks.append({"code":"inspection_artifact_binding","passed":binding_valid,"status":"bound" if binding_valid else "mismatch"})
   checks.append({"code":"inspection_completed","passed":True,"status":"completed"})
   findings=list(run.findings.all().order_by("severity","code","id"))
   refs["findings"]=[{"id":str(f.pk),"code":f.code,"severity":f.severity,"category":f.category,"title":f.title} for f in findings[:200]]
@@ -113,8 +141,11 @@ def assess_dataset_readiness(*,version,subject,purpose,declared_context=None):
  }
  return {"outcome":outcome,"action":action,"snapshot":snapshot}
 
-def create_assessment_record(*,version,actor,subject,purpose,declared_context=None):
- result=assess_dataset_readiness(version=version,subject=subject,purpose=purpose,declared_context=declared_context)
+def create_assessment_record(*,version,actor,subject,purpose,declared_context=None,artifact=None,inspection_run=None):
+ result=assess_dataset_readiness(
+  version=version,subject=subject,purpose=purpose,declared_context=declared_context,
+  artifact=artifact,inspection_run=inspection_run,
+ )
  snapshot=result["snapshot"]
  digest=hashlib.sha256(json.dumps(snapshot,sort_keys=True,separators=(",",":"),ensure_ascii=False,default=str).encode()).hexdigest()
  return ReadinessAssessment.objects.create(organization=version.dataset.organization,dataset_version=version,requested_by=actor,subject_user=subject,purpose=purpose,action=result["action"],declared_context=declared_context or {},outcome=result["outcome"],snapshot=snapshot,checksum_sha256=digest)

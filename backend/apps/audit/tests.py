@@ -19,6 +19,18 @@ class AuditEventTests(TestCase):
   event.event_type='changed'
   with self.assertRaises(ValidationError): event.save()
   with self.assertRaises(ValidationError): event.delete()
+ def test_queryset_mutation_is_append_only(self):
+  event=record_event(organization=self.org,actor=self.user,event_type='test.created',target_type='test',target_id='x')
+  with self.assertRaises(ValidationError):
+   AuditEvent.objects.filter(pk=event.pk).update(event_type='changed')
+  with self.assertRaises(ValidationError):
+   AuditEvent.objects.filter(pk=event.pk).delete()
+ def test_base_manager_mutation_is_append_only(self):
+  event=record_event(organization=self.org,actor=self.user,event_type='test.created',target_type='test',target_id='base-manager-test')
+  with self.assertRaises(ValidationError):
+   AuditEvent._base_manager.filter(pk=event.pk).update(event_type='changed')
+  with self.assertRaises(ValidationError):
+   AuditEvent._base_manager.filter(pk=event.pk).delete()
  def test_org_audit_api_requires_privileged_membership(self):
   client=APIClient(); client.force_authenticate(self.user)
   record_event(organization=self.org,actor=self.user,event_type='test.event',target_type='test',target_id='123')

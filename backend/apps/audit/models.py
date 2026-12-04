@@ -4,6 +4,14 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from apps.organizations.models import Organization
 
+
+class AppendOnlyAuditQuerySet(models.QuerySet):
+    def update(self, *args, **kwargs):
+        raise ValidationError('Audit events are append-only.')
+
+    def delete(self):
+        raise ValidationError('Audit events cannot be deleted.')
+
 class AuditEvent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='audit_events')
@@ -14,7 +22,9 @@ class AuditEvent(models.Model):
     correlation_id = models.CharField(max_length=128, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    objects = models.Manager.from_queryset(AppendOnlyAuditQuerySet)()
     class Meta:
+        base_manager_name = "objects"
         ordering = ['-created_at']
         indexes = [models.Index(fields=['organization','created_at'], name='audit_org_created_idx'), models.Index(fields=['target_type','target_id'], name='audit_target_idx')]
     def save(self, *args, **kwargs):

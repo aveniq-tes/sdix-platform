@@ -2,6 +2,7 @@ import hashlib
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from datetime import timedelta
@@ -111,6 +112,13 @@ class InspectionAPITests(TestCase):
   self.assertIn('quality.duplicate_rows',codes)
   self.assertIn('statistics.iqr_outliers',codes)
   self.assertNotIn('a@example.com',' '.join(f.description for f in findings))
+
+ def test_same_finding_code_on_distinct_columns_is_preserved(self):
+  artifact=self.upload(b'left,right\n,\n,\n');self.mark_clean(artifact)
+  response=self.start_run()
+  findings=list(Finding.objects.filter(run_id=response.data['id'],code='quality.high_missingness'))
+  self.assertEqual(len(findings),2)
+  self.assertEqual({finding.locator['column_index'] for finding in findings},{0,1})
  def test_json_records_are_profiled(self):
   raw=bytes([123,34,114,101,99,111,114,100,115,34,58,91,123,34,105,100,34,58,49,44,34,101,109,97,105,108,34,58,34,112,101,114,115,111,110,64,101,120,97,109,112,108,101,46,99,111,109,34,125,44,123,34,105,100,34,58,50,44,34,101,109,97,105,108,34,58,110,117,108,108,125,93,125])
   artifact=self.upload(raw,'records.json');self.mark_clean(artifact)
@@ -124,6 +132,22 @@ class InspectionAPITests(TestCase):
   response=self.start_run()
   self.assertEqual(response.status_code,403)
   self.assertEqual(artifact.state,Artifact.State.QUARANTINED)
+ def test_checksum_mismatch_fails_closed(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  Artifact.objects.filter(pk=artifact.pk).update(checksum_sha256='f'*64)
+  artifact.refresh_from_db()
+  response=self.start_run()
+  run=InspectionRun.objects.get(pk=response.data['id'])
+  self.assertEqual(run.state,InspectionRun.State.FAILED)
+  self.assertEqual(run.error_code,'artifact_checksum_mismatch')
+ def test_size_mismatch_fails_closed(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  Artifact.objects.filter(pk=artifact.pk).update(byte_size=artifact.byte_size+1)
+  artifact.refresh_from_db()
+  response=self.start_run()
+  run=InspectionRun.objects.get(pk=response.data['id'])
+  self.assertEqual(run.state,InspectionRun.State.FAILED)
+  self.assertEqual(run.error_code,'artifact_size_mismatch')
  def test_inspection_run_tenant_isolation(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
   run=self.start_run();self.assertEqual(run.status_code,201)
@@ -141,18 +165,59 @@ class InspectionAPITests(TestCase):
   response=self.client.post(f'/api/v1/findings/{finding.pk}/reviews/',{'status':'acknowledged','rationale':'Reviewed'},format='json')
   self.assertEqual(response.status_code,201)
 
+ def test_duplicate_finding_code_is_rejected_by_database_constraint(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  run=self.start_run()
+  run_obj=InspectionRun.objects.get(pk=run.data['id'])
+  Finding.objects.create(
+   run=run_obj,code='duplicate.test',category='test',severity='low',
+   title='Duplicate',description='First',
+  )
+  with self.assertRaises(IntegrityError):
+   Finding.objects.create(
+    run=run_obj,code='duplicate.test',category='test',severity='low',
+    title='Duplicate',description='Second',
+   )
+
  def test_stale_running_inspection_is_reclaimed_and_completed(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
   with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
    response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
   run=InspectionRun.objects.get(pk=response.data['id'])
   InspectionRun.objects.filter(pk=run.pk).update(state=InspectionRun.State.RUNNING,started_at=timezone.now()-timedelta(minutes=11),attempt_count=1)
-  with patch('apps.inspection.services.inspect_artifact',return_value=({'format':'csv','record_count':1},[])):
+  with patch('apps.inspection.services.inspect_artifact',return_value=({
+   'format':'csv','record_count':1,'verified_sha256':artifact.checksum_sha256,
+   'verified_byte_size':artifact.byte_size,
+  },[])):
    result=execute_inspection_task.run(str(run.pk))
   run.refresh_from_db()
   self.assertEqual(result,'completed')
   self.assertEqual(run.state,InspectionRun.State.COMPLETED)
   self.assertEqual(run.attempt_count,2)
+
+ def test_stale_worker_cannot_complete_after_lease_is_reclaimed(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
+   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  run=InspectionRun.objects.get(pk=response.data['id'])
+
+  def reclaim_then_return(*args,**kwargs):
+   with transaction.atomic():
+    locked=InspectionRun.objects.select_for_update().get(pk=run.pk)
+    locked.started_at=timezone.now()
+    locked.attempt_count=run.attempt_count+1
+    from uuid import uuid4
+    locked.lease_token=uuid4()
+    locked.save(update_fields=['started_at','attempt_count','lease_token'])
+   return ({'format':'csv','record_count':1},[
+    {'code':'stale.result','category':'test','severity':'low','title':'Stale','description':'Must not persist'}
+   ])
+
+  with patch('apps.inspection.services.inspect_artifact',side_effect=reclaim_then_return):
+   execute_inspection_task.run(str(run.pk))
+  run.refresh_from_db()
+  self.assertNotEqual(run.state,InspectionRun.State.COMPLETED)
+  self.assertFalse(Finding.objects.filter(run=run,code='stale.result').exists())
 
  def test_recovery_task_redispatches_only_stale_running_jobs(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)

@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,6 +17,7 @@ class QueueResearchExecutionView(APIView):
     permission_classes = [permissions.IsAuthenticated, APIKeyScopePermission]
     required_scopes = {"POST": ["projects.write"]}
 
+    @transaction.atomic
     def post(self, request, project_id, execution_id):
         projects = ResearchProject.objects.filter(
             pk=project_id,
@@ -35,7 +37,12 @@ class QueueResearchExecutionView(APIView):
         execution = ResearchExecution.objects.filter(project=project, pk=execution_id).first()
         if execution is None:
             raise NotFound("Research execution not found.")
-        queued, attempt = queue_execution(execution.pk, request.user)
+        queued, attempt = queue_execution(
+            execution.pk,
+            request.user,
+            purpose=request.data.get("purpose", "research_analysis"),
+            request=request,
+        )
         record_event(
             organization=project.organization,
             actor=request.user,

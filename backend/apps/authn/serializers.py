@@ -11,6 +11,8 @@ VALID_SCOPES = {
     "passports.read", "passports.create",
     "lineage.read", "lineage.write", "lineage.map",
     "readiness.read", "readiness.create",
+    "transformations.read", "transformations.write", "transformations.approve", "transformations.execute",
+    "transformations.verify", "transformations.redrive",
 }
 
 

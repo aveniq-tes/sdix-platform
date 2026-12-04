@@ -1,39 +1,37 @@
 # SDIX Architecture Overview
 
-## Mission
+This overview is the repository's architecture entry point. The intended product direction and current-to-target architecture are in [`SDIX_ARCHITECTURE.md`](SDIX_ARCHITECTURE.md). Domain entities and ownership are mapped in [`DOMAIN_MODEL.md`](DOMAIN_MODEL.md); workflow truth is in [`TRUST_LOOP.md`](TRUST_LOOP.md); security boundaries are in [`SECURITY_AND_GOVERNANCE.md`](SECURITY_AND_GOVERNANCE.md); and governed AI remains a target described in [`AI_CONTROL_PLANE.md`](AI_CONTROL_PLANE.md).
 
-Provide a secure, auditable environment for organisations to register, version, inspect, govern, understand, and exchange datasets under explicit rights and policies.
+## Evidence-based current state
 
-## Architectural layers
+SDIX is a Django and Django REST Framework modular monolith. PostgreSQL is selected when `DATABASE_URL` is supplied; otherwise settings fall back to SQLite. Redis/Celery support background work, and ClamAV is integrated through a scanner adapter. Current capabilities are split across the `organizations`, `authn`, `datasets`, `projects`, `intake`, `inspection`, `evidence`, `policy`, `readiness`, `passport`, `lineage`, `audit`, `research_activity`, `research_execution`, and `transformations` applications.
 
-1. **Identity and organisation boundary** — authentication, organisations, memberships, roles, and tenant isolation.
-2. **Dataset registry** — dataset identity, metadata, contributors, immutable versions, and lineage.
-3. **Secure intake** — upload limits, quarantine, file-type validation, malware scanning integration, and storage abstraction.
-4. **Evidence registry** — evidence records, integrity hashes, visibility rules, verification state, and audit history.
-5. **Rights and policy enforcement** — purpose/action-specific grants and centralized decisions.
-6. **Inspection framework** — common orchestration contract with modality-specific inspectors.
-7. **Dataset readiness assessment** — purpose- and version-specific evaluation combining scan state, inspection findings, provenance evidence, and policy simulation without blanket approval.
-8. **Agent governance** — scoped task execution through approved tools and policy checks.
-9. **Trust Passport** — evidence-backed claims, provenance, quality/security summaries, rights, limitations, and history.
-10. **Data exchange** — controlled discovery, licensing, and access fulfillment.
+The implemented data trust path is private upload and quarantine, malware scan, bounded structured inspection, evidence and claim review, purpose-specific readiness assessment, and an organisation-visible Trust Passport snapshot. A first approved transformation stage now supports bounded CSV exact-duplicate removal: proposal, independent owner/admin approval, policy recheck, queued execution that creates a new immutable version with a quarantined output artifact, output scan/inspection, lineage, reassessment and Passport evidence. Its 14 focused tests passed on isolated SQLite; PostgreSQL and production deployment remain unverified. Research execution currently records plans, pinned snapshots, attempts, and queue state; it does not dispatch to an executor or run code.
 
-## Trust boundaries
+## Architecture rules
 
-- Browser/client: untrusted.
-- Uploaded content: untrusted and potentially malicious.
-- AI-generated output: untrusted until validated; it cannot grant rights or mark claims verified.
-- Worker processes: isolated, resource-limited, and denied network access by default where feasible.
-- Storage: private by default; access through authorization-controlled services.
-- Tenant: every query and object access must be scoped to an authorized tenant.
+- Keep a modular Django monolith until operational evidence justifies a service boundary.
+- Treat the organization as the principal ownership boundary; every cross-tenant reference and query needs explicit authorization.
+- Keep the SDIX control-plane database separate from customer databases. External connections and SDIX-managed databases are optional data-plane capabilities, neither is implemented yet.
+- Preserve source artifacts and immutable dataset versions. Derived data must be a new version with evidence and lineage.
+- Route authorization through shared authentication, membership, scoped API keys, and policy services. Re-check policy at the operation boundary.
+- Keep AI recommendations untrusted and non-authorizing. Do not make models, tools, or a code executor available until the governance and isolation controls exist.
+- Treat audit events as records of activity. A decision ledger explaining rationale and evidence is a separate future capability.
+- Build new product domains on shared tenancy, policy, evidence, lineage, audit, workflow, storage, and API foundations rather than duplicating them.
 
-## Data integrity
+## Existing architecture references
 
-Dataset originals and published versions must not be silently overwritten. Corrections and transformations produce new version records with lineage. Hashes support byte-integrity checks but do not prove provenance, authenticity, legal rights, or scientific validity.
+- [`tenant-and-registry.md`](tenant-and-registry.md): organizations, memberships, dataset registry, and versioning.
+- [`secure-intake.md`](secure-intake.md): private intake and scanning.
+- [`inspection-engine.md`](inspection-engine.md): inspection workflow and findings.
+- [`evidence-claims.md`](evidence-claims.md): evidence and claim review.
+- [`rights-policy.md`](rights-policy.md): grants and policy decisions.
+- [`dataset-readiness-assessment.md`](dataset-readiness-assessment.md): purpose-specific assessment.
+- [`trust-passport.md`](trust-passport.md): versioned passport snapshots.
+- [`openlineage-integration.md`](openlineage-integration.md): lineage ingestion and mapping.
+- [`agent-governance.md`](agent-governance.md) and [`../execution-control-plane.md`](../execution-control-plane.md): designs and explicit implementation boundaries.
+- [`../research-execution-security-architecture.md`](../research-execution-security-architecture.md): untrusted code isolation target; execution is not enabled.
 
-## Implementation approach
+## Production posture
 
-Build a modular Django monolith first. Keep domain boundaries explicit and introduce services/workers only when measurable needs justify them. Avoid premature microservices and graph databases.
-
-
-## Policy enforcement
-A central Rights & Policy Enforcement Engine will decide access by subject, resource/version, action, purpose, and context. Tenant membership alone will not authorize high-impact use such as model training, redistribution, or publication. Policy defaults to deny, and grant lifecycle/evidence will be recorded separately from the decision result. AI agents cannot issue or approve rights grants.
+Production readiness is not established by a successful local PostgreSQL connection. It requires an explicitly identified non-production validation database, private durable object storage, shared cache/queue, isolated workers, secret management, deployment and rollback procedures, observability, incident handling, and security review. The ordered backlog and acceptance criteria are in [`ROADMAP.md`](ROADMAP.md).

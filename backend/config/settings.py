@@ -89,6 +89,7 @@ INSTALLED_APPS = [
     "apps.authn",
     "apps.readiness",
     "apps.lineage",
+    "apps.transformations",
 ]
 
 MIDDLEWARE = [
@@ -131,12 +132,13 @@ DATABASE_SSL_REQUIRE = os.getenv("DATABASE_SSL_REQUIRE", "true").strip().lower()
 }
 
 if DATABASE_URL:
+    database_url_is_postgres = DATABASE_URL.lower().startswith(("postgres://", "postgresql://"))
     DATABASES = {
         "default": dj_database_url.parse(
             DATABASE_URL,
             conn_max_age=60,
             conn_health_checks=True,
-            ssl_require=DATABASE_SSL_REQUIRE,
+            **({"ssl_require": DATABASE_SSL_REQUIRE} if database_url_is_postgres else {}),
         )
     }
 else:
@@ -257,6 +259,10 @@ CELERY_TASK_ROUTES = {
     "sdix.intake.scan_artifact": {"queue": "scanning"},
     "sdix.intake.dispatch_scan_outbox": {"queue": "inspections"},
     "sdix.intake.recover_stale_scans": {"queue": "inspections"},
+    "sdix.transformations.execute": {"queue": "inspections"},
+    "sdix.transformations.dispatch_outbox": {"queue": "inspections"},
+    "sdix.transformations.recover_stale": {"queue": "inspections"},
+    "sdix.transformations.reconcile_storage": {"queue": "inspections"},
 }
 
 # Dispatch durable jobs every 15 seconds and recover expired execution leases.
@@ -276,5 +282,17 @@ CELERY_BEAT_SCHEDULE = {
     "recover-stale-intake-scans-every-minute": {
         "task": "sdix.intake.recover_stale_scans",
         "schedule": 60.0,
+    },
+    "dispatch-transformation-outbox-every-15-seconds": {
+        "task": "sdix.transformations.dispatch_outbox",
+        "schedule": 15.0,
+    },
+    "recover-stale-transformations-every-minute": {
+        "task": "sdix.transformations.recover_stale",
+        "schedule": 60.0,
+    },
+    "reconcile-transformation-storage-every-hour": {
+        "task": "sdix.transformations.reconcile_storage",
+        "schedule": 3600.0,
     },
 }

@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APIClient
 from apps.organizations.models import Membership,Organization
@@ -7,6 +8,7 @@ from apps.intake.models import Artifact
 from apps.inspection.models import InspectionRun,Finding
 from apps.evidence.models import Claim,ClaimAssessment,EvidenceItem,ClaimEvidenceLink
 from apps.policy.models import AccessGrant,GrantEvent
+from apps.policy.services import change_grant_lifecycle,create_grant
 from .models import ReadinessAssessment
 from .profiles import PROFILES
 from .services import assess_dataset_readiness
@@ -22,13 +24,15 @@ class EngineTests(TestCase):
   approver=User.objects.create_user(username=f"approver-{purpose}")
   Membership.objects.create(organization=self.org,user=approver,role="admin")
   evidence=EvidenceItem.objects.create(organization=self.org,dataset=self.dataset,kind="agreement_reference",title="Permission evidence",created_by=self.user)
-  grant=AccessGrant.objects.create(organization=self.org,dataset=self.dataset,subject_user=self.user,action=PROFILES[purpose]["action"],purpose=purpose,basis="Test authorisation",evidence_item=evidence,grantor=self.user)
-  GrantEvent.objects.create(grant=grant,event_type="approved",actor=approver,reason="Reviewed test grant")
+  grant=create_grant(organization=self.org,actor=self.user,dataset=self.dataset,subject_user=self.user,action=PROFILES[purpose]["action"],purpose=purpose,basis="Test authorisation",evidence_item=evidence)
+  change_grant_lifecycle(grant=grant,event_type="approved",actor=approver,reason="Reviewed test grant")
   return grant
  def artifact(self,state="clean",scan="clean"):
+  content=b"a,b\n1,2\n"
+  digest=__import__("hashlib").sha256(content).hexdigest()
   artifact=Artifact.objects.create(
-   dataset_version=self.version,file="test.csv",original_filename="test.csv",
-   detected_format="csv",checksum_sha256="b"*64,byte_size=10,
+   dataset_version=self.version,file=SimpleUploadedFile("test.csv",content,content_type="text/csv"),original_filename="test.csv",
+   detected_format="csv",checksum_sha256=digest,byte_size=len(content),
    state=Artifact.State.QUARANTINED,scan_details={"result":scan}
   )
   if state == Artifact.State.CLEAN:
@@ -44,7 +48,14 @@ class EngineTests(TestCase):
    artifact.save(update_fields=["state","updated_at"])
   return artifact
  def completed_run(self,artifact):
-  r=InspectionRun.objects.create(organization=self.org,dataset_version=self.version,artifact=artifact,requested_by=self.user)
+  r=InspectionRun.objects.create(
+   organization=self.org,dataset_version=self.version,artifact=artifact,requested_by=self.user,
+   artifact_storage_key=artifact.file.name,
+   artifact_checksum_sha256=artifact.checksum_sha256,
+   artifact_byte_size=artifact.byte_size,
+   verified_sha256=artifact.checksum_sha256,
+   verified_byte_size=artifact.byte_size,
+  )
   r.state="running";r.save(update_fields=["state"])
   r.state="completed";r.save(update_fields=["state"])
   return r
@@ -70,6 +81,29 @@ class EngineTests(TestCase):
   self.allow_purpose(AccessGrant.Purpose.QUALITY)
   a=self.artifact();self.completed_run(a)
   self.assertEqual(self.assess()["outcome"],ReadinessAssessment.Outcome.ELIGIBLE)
+ def test_mismatched_verified_artifact_is_blocked(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
+  a=self.artifact();r=self.completed_run(a)
+  InspectionRun.objects.filter(pk=r.pk).update(verified_sha256="f"*64)
+  result=self.assess()
+  self.assertEqual(result["outcome"],ReadinessAssessment.Outcome.BLOCKED)
+  self.assertIn("inspection_artifact_or_version_binding_changed",result["snapshot"]["blockers"])
+ def test_replaced_private_object_is_blocked(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
+  a=self.artifact();self.completed_run(a)
+  with open(a.file.path,"wb") as sink:
+   sink.write(b"z,b\n1,2\n")
+  result=self.assess()
+  self.assertEqual(result["outcome"],ReadinessAssessment.Outcome.BLOCKED)
+  self.assertIn("artifact_checksum_mismatch",result["snapshot"]["blockers"])
+ def test_truncated_private_object_is_blocked(self):
+  self.allow_purpose(AccessGrant.Purpose.QUALITY)
+  a=self.artifact();self.completed_run(a)
+  with open(a.file.path,"wb") as sink:
+   sink.write(b"")
+  result=self.assess()
+  self.assertEqual(result["outcome"],ReadinessAssessment.Outcome.BLOCKED)
+  self.assertIn("artifact_size_mismatch",result["snapshot"]["blockers"])
  def test_critical_finding_blocks(self):
   self.allow_purpose(AccessGrant.Purpose.QUALITY)
   a=self.artifact();r=self.completed_run(a)
@@ -111,9 +145,8 @@ class APIAndSnapshotTests(TestCase):
   approver=User.objects.create_user(username="api-approver")
   Membership.objects.create(organization=self.org,user=approver,role="admin")
   evidence=EvidenceItem.objects.create(organization=self.org,dataset=self.ds,kind="agreement_reference",title="Permission",created_by=self.user)
-  grant=AccessGrant.objects.create(organization=self.org,dataset=self.ds,subject_user=self.user,action=AccessGrant.Action.DATA_READ,purpose=AccessGrant.Purpose.QUALITY,basis="Test grant",evidence_item=evidence,grantor=self.user)
-  from apps.policy.models import GrantEvent
-  GrantEvent.objects.create(grant=grant,event_type="approved",actor=approver,reason="Approval")
+  grant=create_grant(organization=self.org,actor=self.user,dataset=self.ds,subject_user=self.user,action=AccessGrant.Action.DATA_READ,purpose=AccessGrant.Purpose.QUALITY,basis="Test grant",evidence_item=evidence)
+  change_grant_lifecycle(grant=grant,event_type=GrantEvent.EventType.APPROVED,actor=approver,reason="Approval")
   self.url=f"/api/v1/datasets/{self.ds.pk}/versions/{self.version.pk}/readiness-assessments/"
  def test_create_and_get_snapshot(self):
   r=self.client.post(self.url,{"purpose":"internal_quality_review","declared_context":{"description":"qa"}},format="json")
