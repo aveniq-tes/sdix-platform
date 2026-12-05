@@ -60,13 +60,23 @@ class IntakeStorageReconciliationTests(SimpleTestCase):
         )
         self.storage_patch.start()
         self.addCleanup(self.storage_patch.stop)
+        def artifact_query(**kwargs):
+            if "file__in" in kwargs:
+                matching = [
+                    key for key in kwargs["file__in"] if key in self.referenced
+                ]
+                return SimpleNamespace(
+                    values_list=lambda *args, **options: matching
+                )
+            return SimpleNamespace(
+                exists=lambda: kwargs.get("file") in self.referenced
+            )
+
         self.artifact_query_patch = patch(
             "apps.intake.services.Artifact.objects.filter",
-            side_effect=lambda **kwargs: SimpleNamespace(
-                exists=lambda: kwargs.get("file") in self.referenced
-            ),
+            side_effect=artifact_query,
         )
-        self.artifact_query_patch.start()
+        self.artifact_filter = self.artifact_query_patch.start()
         self.addCleanup(self.artifact_query_patch.stop)
 
     def reconcile(self, **kwargs):
@@ -97,10 +107,11 @@ class IntakeStorageReconciliationTests(SimpleTestCase):
         calls = {"count": 0}
 
         def query(**kwargs):
+            if "file__in" in kwargs:
+                # The initial batched lookup sees no Artifact reference.
+                return SimpleNamespace(values_list=lambda *args, **options: [])
             calls["count"] += 1
-            return SimpleNamespace(
-                exists=lambda: calls["count"] >= 2
-            )
+            return SimpleNamespace(exists=lambda: True)
 
         with patch("apps.intake.services.Artifact.objects.filter", side_effect=query):
             result = self.reconcile(dry_run=False)
@@ -137,6 +148,16 @@ class IntakeStorageReconciliationTests(SimpleTestCase):
         self.assertEqual(result["scanned"], 1005)
         self.assertEqual(result["eligible"], 1005)
         self.assertEqual(result["would_delete"], 1000)
+
+        reference_lookups = [
+            call for call in self.artifact_filter.call_args_list
+            if "file__in" in call.kwargs
+        ]
+        self.assertEqual(len(reference_lookups), 3)
+        self.assertEqual(
+            [len(call.kwargs["file__in"]) for call in reference_lookups],
+            [500, 500, 5],
+        )
 
 
 class IntakeOrphanCleanupRoutingTests(SimpleTestCase):
