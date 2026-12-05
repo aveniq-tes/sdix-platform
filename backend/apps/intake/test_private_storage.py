@@ -141,7 +141,13 @@ class PrivateS3StorageTests(SimpleTestCase):
             PrivateS3Storage()
 
 
-    @override_settings(AWS_STORAGE_BUCKET_NAME="sdix-private-test")
+    @override_settings(
+        AWS_STORAGE_BUCKET_NAME="sdix-private-test",
+        AWS_S3_OBJECT_PARAMETERS={
+            "ACL": "public-read",
+            "ServerSideEncryption": "AES256",
+        },
+    )
     def test_security_critical_storage_options_cannot_be_overridden(self):
         storage = PrivateS3Storage(
             default_acl="public-read",
@@ -154,6 +160,13 @@ class PrivateS3StorageTests(SimpleTestCase):
         self.assertFalse(storage.querystring_auth)
         self.assertFalse(storage.file_overwrite)
         self.assertIsNone(storage.custom_domain)
+        self.assertNotIn("ACL", storage.get_object_parameters("organizations/17/a.txt"))
+        self.assertEqual(
+            storage.get_object_parameters("organizations/17/a.txt")[
+                "ServerSideEncryption"
+            ],
+            "AES256",
+        )
 
 
     @override_settings(
