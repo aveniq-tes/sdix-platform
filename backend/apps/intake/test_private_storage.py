@@ -9,6 +9,9 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, override_settings
 
+from botocore.config import Config
+from botocore.stub import Stubber
+
 from config.storage_config import validate_s3_storage_config
 
 from .models import artifact_upload_to
@@ -136,6 +139,66 @@ class PrivateS3StorageTests(SimpleTestCase):
     def test_s3_backend_requires_a_bucket(self):
         with self.assertRaises(ImproperlyConfigured):
             PrivateS3Storage()
+
+
+    @override_settings(
+        AWS_STORAGE_BUCKET_NAME="sdix-private-test",
+        AWS_S3_REGION_NAME="eu-central-1",
+        AWS_S3_ENDPOINT_URL="https://objects.example.test",
+        AWS_S3_ADDRESSING_STYLE="path",
+        AWS_S3_ACCESS_KEY_ID="test-access-key",
+        AWS_S3_SECRET_ACCESS_KEY="test-secret-key",
+        AWS_S3_OBJECT_PARAMETERS={"ServerSideEncryption": "AES256"},
+        AWS_S3_CLIENT_CONFIG=Config(
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"mode": "standard", "total_max_attempts": 4},
+            s3={"addressing_style": "path"},
+        ),
+    )
+    def test_s3_client_uses_endpoint_region_retry_and_encryption_config(self):
+        storage = PrivateS3Storage()
+        client = storage.connection.meta.client
+
+        self.assertEqual(client.meta.endpoint_url, "https://objects.example.test")
+        self.assertEqual(client.meta.region_name, "eu-central-1")
+        self.assertEqual(client.meta.config.s3["addressing_style"], "path")
+        self.assertEqual(client.meta.config.connect_timeout, 5)
+        self.assertEqual(client.meta.config.read_timeout, 60)
+        self.assertEqual(client.meta.config.retries["mode"], "standard")
+        self.assertEqual(client.meta.config.retries["total_max_attempts"], 4)
+        self.assertEqual(
+            storage.object_parameters,
+            {"ServerSideEncryption": "AES256"},
+        )
+        self.assertEqual(storage.signature_version, "s3v4")
+
+    @override_settings(
+        AWS_STORAGE_BUCKET_NAME="sdix-private-test",
+        AWS_S3_REGION_NAME="us-east-1",
+        AWS_S3_ACCESS_KEY_ID="test-access-key",
+        AWS_S3_SECRET_ACCESS_KEY="test-secret-key",
+        AWS_S3_OBJECT_PARAMETERS={"ServerSideEncryption": "AES256"},
+    )
+    def test_s3_exists_and_delete_use_the_expected_private_object_key(self):
+        storage = PrivateS3Storage()
+        client = storage.connection.meta.client
+        object_key = "organizations/17/datasets/23/versions/31/artifact.txt"
+        stubber = Stubber(client)
+        stubber.add_response(
+            "head_object",
+            {"ResponseMetadata": {"HTTPStatusCode": 200}},
+            {"Bucket": "sdix-private-test", "Key": object_key},
+        )
+        stubber.add_response(
+            "delete_object",
+            {"ResponseMetadata": {"HTTPStatusCode": 204}},
+            {"Bucket": "sdix-private-test", "Key": object_key},
+        )
+
+        with stubber:
+            self.assertTrue(storage.exists(object_key))
+            storage.delete(object_key)
 
 
 
