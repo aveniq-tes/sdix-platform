@@ -84,7 +84,15 @@ class PrivateS3Storage(S3Storage):
         # Never allow a global or per-instance object parameter to attach a
         # public ACL to private SDIX artifacts.
         parameters = super().get_object_parameters(name)
-        parameters.pop("ACL", None)
+        for acl_parameter in (
+            "ACL",
+            "GrantFullControl",
+            "GrantRead",
+            "GrantReadACP",
+            "GrantWrite",
+            "GrantWriteACP",
+        ):
+            parameters.pop(acl_parameter, None)
         parameters["ServerSideEncryption"] = settings.SDIX_S3_ENCRYPTION
         if settings.SDIX_S3_ENCRYPTION == "aws:kms":
             parameters["SSEKMSKeyId"] = settings.SDIX_S3_KMS_KEY_ID
