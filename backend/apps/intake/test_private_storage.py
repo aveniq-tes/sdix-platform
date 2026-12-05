@@ -145,8 +145,11 @@ class PrivateS3StorageTests(SimpleTestCase):
         AWS_STORAGE_BUCKET_NAME="sdix-private-test",
         AWS_S3_OBJECT_PARAMETERS={
             "ACL": "public-read",
-            "ServerSideEncryption": "AES256",
+            "ServerSideEncryption": "aws:kms",
+            "SSEKMSKeyId": "alias/unapproved-key",
         },
+        SDIX_S3_ENCRYPTION="AES256",
+        SDIX_S3_KMS_KEY_ID="",
     )
     def test_security_critical_storage_options_cannot_be_overridden(self):
         storage = PrivateS3Storage(
@@ -160,13 +163,25 @@ class PrivateS3StorageTests(SimpleTestCase):
         self.assertFalse(storage.querystring_auth)
         self.assertFalse(storage.file_overwrite)
         self.assertIsNone(storage.custom_domain)
-        self.assertNotIn("ACL", storage.get_object_parameters("organizations/17/a.txt"))
+        parameters = storage.get_object_parameters("organizations/17/a.txt")
+        self.assertNotIn("ACL", parameters)
+        self.assertEqual(parameters, {"ServerSideEncryption": "AES256"})
+    @override_settings(
+        AWS_STORAGE_BUCKET_NAME="sdix-private-test",
+        AWS_S3_OBJECT_PARAMETERS={},
+        SDIX_S3_ENCRYPTION="aws:kms",
+        SDIX_S3_KMS_KEY_ID="alias/sdix-artifacts",
+    )
+    def test_private_s3_enforces_the_configured_kms_key(self):
+        storage = PrivateS3Storage()
         self.assertEqual(
-            storage.get_object_parameters("organizations/17/a.txt")[
-                "ServerSideEncryption"
-            ],
-            "AES256",
+            storage.get_object_parameters("organizations/17/a.txt"),
+            {
+                "ServerSideEncryption": "aws:kms",
+                "SSEKMSKeyId": "alias/sdix-artifacts",
+            },
         )
+
 
 
     @override_settings(
