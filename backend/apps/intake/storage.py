@@ -85,6 +85,11 @@ class PrivateS3Storage(S3Storage):
         # public ACL to private SDIX artifacts.
         parameters = super().get_object_parameters(name)
         parameters.pop("ACL", None)
+        parameters["ServerSideEncryption"] = settings.SDIX_S3_ENCRYPTION
+        if settings.SDIX_S3_ENCRYPTION == "aws:kms":
+            parameters["SSEKMSKeyId"] = settings.SDIX_S3_KMS_KEY_ID
+        else:
+            parameters.pop("SSEKMSKeyId", None)
         return parameters
 
     def url(self, name):
