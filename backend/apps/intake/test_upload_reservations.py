@@ -1,11 +1,13 @@
 from datetime import timedelta
+from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.db import close_old_connections
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -14,6 +16,7 @@ from apps.datasets.models import Dataset, DatasetVersion
 from apps.organizations.models import Membership, Organization
 
 from .models import Artifact, ArtifactScanOutboxEvent
+from .storage import quarantine_storage
 from .upload_reservations import recover_stale_upload_reservations
 
 
@@ -244,6 +247,84 @@ class UploadReservationRequestTests(TestCase):
         self.assertIsNotNone(artifact.upload_token)
         self.assertLessEqual(artifact.upload_lease_expires_at, timezone.now())
         self.assertFalse(
+            ArtifactScanOutboxEvent.objects.filter(artifact=artifact).exists()
+        )
+
+
+class UploadReservationCommitBoundaryTests(TransactionTestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="upload-commit-owner",
+            password="Strong-password-123",
+        )
+        organization = Organization.objects.create(
+            name="Upload Commit Lab",
+            slug="upload-commit-lab",
+        )
+        Membership.objects.create(
+            organization=organization,
+            user=self.user,
+            role="owner",
+        )
+        self.dataset = Dataset.objects.create(
+            organization=organization,
+            name="Commit boundary dataset",
+            created_by=self.user,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def test_reservation_is_committed_before_object_storage_write(self):
+        observed = []
+        observer_finished = Event()
+        original_save = quarantine_storage.save
+
+        def inspect_from_another_connection(name, content, max_length=None):
+            def observe():
+                close_old_connections()
+                try:
+                    observed.append(
+                        Artifact.objects.filter(file=name).values(
+                            "state", "upload_token", "upload_lease_expires_at"
+                        ).first()
+                    )
+                except Exception as exc:
+                    observed.append(exc)
+                finally:
+                    close_old_connections()
+                    observer_finished.set()
+
+            observer = Thread(target=observe)
+            observer.start()
+            if not observer_finished.wait(timeout=10):
+                raise AssertionError(
+                    "The upload reservation was not committed before storage I/O."
+                )
+            observer.join(timeout=5)
+            self.assertFalse(observer.is_alive())
+            self.assertEqual(len(observed), 1)
+            self.assertIsInstance(observed[0], dict)
+            self.assertEqual(observed[0]["state"], Artifact.State.UPLOADING)
+            self.assertIsNotNone(observed[0]["upload_token"])
+            self.assertIsNotNone(observed[0]["upload_lease_expires_at"])
+            content.seek(0)
+            return original_save(name, content, max_length=max_length)
+
+        with patch(
+            "apps.intake.views.quarantine_storage.save",
+            side_effect=inspect_from_another_connection,
+        ):
+            response = self.client.post(
+                f"/api/v1/datasets/{self.dataset.pk}/uploads/",
+                {"file": SimpleUploadedFile("commit-check.txt", b"reservation visible")},
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, 201)
+        artifact = Artifact.objects.get(pk=response.data["artifact_id"])
+        self.assertEqual(artifact.state, Artifact.State.QUARANTINED)
+        self.addCleanup(artifact.file.storage.delete, artifact.file.name)
+        self.assertTrue(
             ArtifactScanOutboxEvent.objects.filter(artifact=artifact).exists()
         )
 
