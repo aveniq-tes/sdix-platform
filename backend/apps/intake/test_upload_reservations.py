@@ -1,0 +1,231 @@
+from datetime import timedelta
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.audit.models import AuditEvent
+from apps.datasets.models import Dataset, DatasetVersion
+from apps.organizations.models import Membership, Organization
+
+from .models import Artifact, ArtifactScanOutboxEvent
+from .upload_reservations import recover_stale_upload_reservations
+
+
+User = get_user_model()
+
+
+class FakeStorage:
+    def __init__(self, *, exists=True, error=None):
+        self.object_exists = exists
+        self.error = error
+
+    def exists(self, name):
+        if self.error is not None:
+            raise self.error
+        return self.object_exists
+
+
+class UploadReservationRecoveryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="upload-reservation-owner",
+            password="Strong-password-123",
+        )
+        self.organization = Organization.objects.create(
+            name="Upload Reservation Lab",
+            slug="upload-reservation-lab",
+        )
+        Membership.objects.create(
+            organization=self.organization,
+            user=self.user,
+            role="owner",
+        )
+        self.dataset = Dataset.objects.create(
+            organization=self.organization,
+            name="Reserved uploads",
+            created_by=self.user,
+        )
+        self.payload = b"reservation payload"
+        import hashlib
+
+        self.checksum = hashlib.sha256(self.payload).hexdigest()
+        self.version = DatasetVersion.objects.create(
+            dataset=self.dataset,
+            version_number=1,
+            created_by=self.user,
+            checksum_sha256=self.checksum,
+            byte_size=len(self.payload),
+        )
+        self.artifact = Artifact.objects.create(
+            dataset_version=self.version,
+            file="organizations/1/datasets/1/versions/1/reserved.txt",
+            original_filename="reserved.txt",
+            detected_format="text",
+            checksum_sha256=self.checksum,
+            byte_size=len(self.payload),
+            state=Artifact.State.UPLOADING,
+            upload_token=uuid4(),
+            upload_lease_expires_at=timezone.now() - timedelta(minutes=1),
+        )
+        self.file_field = Artifact._meta.get_field("file")
+
+    def recover(self, storage, verification):
+        with patch.object(self.file_field, "storage", storage), patch(
+            "apps.intake.upload_reservations.verify_artifact_content",
+            return_value=verification,
+        ):
+            return recover_stale_upload_reservations()
+
+    def test_valid_stored_object_is_finalized_and_queued_for_scanning(self):
+        result = self.recover(
+            FakeStorage(exists=True),
+            (True, "verified", self.checksum, len(self.payload)),
+        )
+
+        self.artifact.refresh_from_db()
+        self.assertEqual(result["checked"], 1)
+        self.assertEqual(result["recovered"], 1)
+        self.assertEqual(result["failed"], 0)
+        self.assertEqual(self.artifact.state, Artifact.State.QUARANTINED)
+        self.assertIsNone(self.artifact.upload_token)
+        self.assertIsNone(self.artifact.upload_lease_expires_at)
+        self.assertTrue(
+            ArtifactScanOutboxEvent.objects.filter(artifact=self.artifact).exists()
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="artifact",
+                target_id=str(self.artifact.pk),
+                event_type="dataset.artifact.quarantined",
+                metadata__reason="stale_upload_recovered",
+            ).exists()
+        )
+
+    def test_missing_object_fails_reservation_without_creating_scan_event(self):
+        result = self.recover(
+            FakeStorage(exists=False),
+            (False, "object_missing", None, None),
+        )
+
+        self.artifact.refresh_from_db()
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.artifact.state, Artifact.State.FAILED)
+        self.assertIsNone(self.artifact.upload_token)
+        self.assertIsNone(self.artifact.upload_lease_expires_at)
+        self.assertFalse(
+            ArtifactScanOutboxEvent.objects.filter(artifact=self.artifact).exists()
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="artifact",
+                target_id=str(self.artifact.pk),
+                event_type="dataset.artifact.upload_failed",
+                metadata__reason="object_missing",
+            ).exists()
+        )
+
+    def test_integrity_failure_is_not_promoted_into_quarantine(self):
+        result = self.recover(
+            FakeStorage(exists=True),
+            (False, "checksum_mismatch", "0" * 64, len(self.payload)),
+        )
+
+        self.artifact.refresh_from_db()
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.artifact.state, Artifact.State.FAILED)
+        self.assertFalse(
+            ArtifactScanOutboxEvent.objects.filter(artifact=self.artifact).exists()
+        )
+
+    def test_transient_storage_error_defers_recovery_and_keeps_reservation(self):
+        old_token = self.artifact.upload_token
+        old_expiry = self.artifact.upload_lease_expires_at
+        result = self.recover(
+            FakeStorage(error=OSError("temporary storage outage")),
+            (False, "storage_unavailable", None, None),
+        )
+
+        self.artifact.refresh_from_db()
+        self.assertEqual(result["deferred"], 1)
+        self.assertEqual(self.artifact.state, Artifact.State.UPLOADING)
+        self.assertNotEqual(self.artifact.upload_token, old_token)
+        self.assertGreater(self.artifact.upload_lease_expires_at, old_expiry)
+        self.assertFalse(
+            ArtifactScanOutboxEvent.objects.filter(artifact=self.artifact).exists()
+        )
+
+    def test_unexpired_upload_lease_is_not_recovered(self):
+        self.artifact.upload_lease_expires_at = timezone.now() + timedelta(hours=1)
+        self.artifact.save(update_fields=["upload_lease_expires_at"])
+
+        result = recover_stale_upload_reservations()
+
+        self.assertEqual(result["checked"], 0)
+        self.assertEqual(result["recovered"], 0)
+        self.assertEqual(result["failed"], 0)
+        self.assertEqual(result["deferred"], 0)
+
+
+class UploadReservationRequestTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="upload-request-owner",
+            password="Strong-password-123",
+        )
+        organization = Organization.objects.create(
+            name="Upload Request Lab",
+            slug="upload-request-lab",
+        )
+        Membership.objects.create(
+            organization=organization,
+            user=self.user,
+            role="owner",
+        )
+        self.dataset = Dataset.objects.create(
+            organization=organization,
+            name="Request reservation dataset",
+            created_by=self.user,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def test_storage_failure_leaves_an_expired_durable_reservation(self):
+        self.client.raise_request_exception = False
+        with patch(
+            "apps.intake.views.quarantine_storage.save",
+            side_effect=OSError("simulated object-store failure"),
+        ):
+            response = self.client.post(
+                f"/api/v1/datasets/{self.dataset.pk}/uploads/",
+                {"file": SimpleUploadedFile("sample.txt", b"sample content")},
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, 500)
+        artifact = Artifact.objects.get(
+            dataset_version__dataset=self.dataset,
+            state=Artifact.State.UPLOADING,
+        )
+        self.assertTrue(artifact.file.name.startswith("organizations/"))
+        self.assertIsNotNone(artifact.upload_token)
+        self.assertLessEqual(artifact.upload_lease_expires_at, timezone.now())
+        self.assertFalse(
+            ArtifactScanOutboxEvent.objects.filter(artifact=artifact).exists()
+        )
+
+
+class UploadReservationTaskRoutingTests(TestCase):
+    def test_recovery_task_is_scheduled_on_the_consumed_operations_queue(self):
+        task_name = "sdix.intake.recover_upload_reservations"
+        schedule = settings.CELERY_BEAT_SCHEDULE[
+            "recover-stale-intake-upload-reservations-every-minute"
+        ]
+
+        self.assertEqual(schedule["task"], task_name)
+        self.assertEqual(settings.CELERY_TASK_ROUTES[task_name]["queue"], "inspections")
