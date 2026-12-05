@@ -9,6 +9,8 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, override_settings
 
+from config.storage_config import validate_s3_storage_config
+
 from .models import artifact_upload_to
 from .storage import PrivateS3Storage, QuarantineStorage
 
@@ -134,3 +136,72 @@ class PrivateS3StorageTests(SimpleTestCase):
     def test_s3_backend_requires_a_bucket(self):
         with self.assertRaises(ImproperlyConfigured):
             PrivateS3Storage()
+
+
+
+class S3StorageConfigurationValidationTests(SimpleTestCase):
+    def valid_config(self, **overrides):
+        config = {
+            "bucket": "sdix-private-artifacts",
+            "region": "eu-west-1",
+            "endpoint_url": None,
+            "addressing_style": "auto",
+            "encryption": "AES256",
+            "kms_key_id": "",
+            "debug": False,
+        }
+        config.update(overrides)
+        validate_s3_storage_config(**config)
+
+    def test_accepts_valid_aws_s3_configuration(self):
+        self.valid_config()
+
+    def test_accepts_https_s3_compatible_endpoint_with_path(self):
+        self.valid_config(
+            endpoint_url="https://objects.example.com/s3",
+            addressing_style="path",
+        )
+
+    def test_allows_http_endpoint_only_in_debug_mode(self):
+        self.valid_config(
+            endpoint_url="http://127.0.0.1:9000",
+            debug=True,
+        )
+        with self.assertRaisesMessage(ImproperlyConfigured, "must use HTTPS"):
+            self.valid_config(endpoint_url="http://objects.example.com")
+
+    def test_rejects_invalid_bucket_names(self):
+        for bucket in ("SDIX-Bucket", "ab", "bad..bucket", "192.168.1.1"):
+            with self.subTest(bucket=bucket):
+                with self.assertRaises(ImproperlyConfigured):
+                    self.valid_config(bucket=bucket)
+
+    def test_requires_region(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "SDIX_S3_REGION"):
+            self.valid_config(region="")
+
+    def test_rejects_unknown_addressing_style(self):
+        with self.assertRaisesMessage(
+            ImproperlyConfigured, "SDIX_S3_ADDRESSING_STYLE"
+        ):
+            self.valid_config(addressing_style="magic")
+
+    def test_rejects_malformed_or_unsafe_endpoint_urls(self):
+        invalid_endpoints = (
+            "objects.example.com",
+            "ftp://objects.example.com",
+            "https://user:secret@objects.example.com",
+            "https://objects.example.com?token=secret",
+            "https://objects.example.com#fragment",
+        )
+        for endpoint in invalid_endpoints:
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaises(ImproperlyConfigured):
+                    self.valid_config(endpoint_url=endpoint)
+
+    def test_validates_kms_key_and_rejects_unused_kms_key(self):
+        self.valid_config(encryption="aws:kms", kms_key_id="alias/sdix-artifacts")
+        with self.assertRaisesMessage(ImproperlyConfigured, "SDIX_S3_KMS_KEY_ID"):
+            self.valid_config(encryption="aws:kms", kms_key_id="")
+        with self.assertRaisesMessage(ImproperlyConfigured, "must be empty"):
+            self.valid_config(kms_key_id="alias/unused")
