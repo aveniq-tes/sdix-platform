@@ -315,6 +315,7 @@ CELERY_TASK_ROUTES = {
     "sdix.intake.scan_artifact": {"queue": "scanning"},
     "sdix.intake.dispatch_scan_outbox": {"queue": "inspections"},
     "sdix.intake.recover_stale_scans": {"queue": "inspections"},
+    "sdix.intake.reconcile_orphaned_artifacts": {"queue": "inspections"},
     "sdix.transformations.execute": {"queue": "inspections"},
     "sdix.transformations.dispatch_outbox": {"queue": "inspections"},
     "sdix.transformations.recover_stale": {"queue": "inspections"},
