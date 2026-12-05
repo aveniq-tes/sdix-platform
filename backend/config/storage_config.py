@@ -71,7 +71,12 @@ def validate_s3_storage_config(
             raise ImproperlyConfigured(
                 "SDIX_S3_ENDPOINT_URL must be an absolute HTTP(S) URL."
             )
-        if (\n            parsed.username is not None\n            or parsed.password is not None\n            or parsed.query\n            or parsed.fragment\n        ):
+        if (
+            parsed.username is not None
+            or parsed.password is not None
+            or "?" in endpoint_url
+            or "#" in endpoint_url
+        ):
             raise ImproperlyConfigured(
                 "SDIX_S3_ENDPOINT_URL must not contain credentials, query parameters, or fragments."
             )
