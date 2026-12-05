@@ -153,6 +153,7 @@ class PrivateS3StorageTests(SimpleTestCase):
             connect_timeout=5,
             read_timeout=60,
             retries={"mode": "standard", "total_max_attempts": 4},
+            signature_version="s3v4",
             s3={"addressing_style": "path"},
         ),
     )
@@ -167,6 +168,7 @@ class PrivateS3StorageTests(SimpleTestCase):
         self.assertEqual(client.meta.config.read_timeout, 60)
         self.assertEqual(client.meta.config.retries["mode"], "standard")
         self.assertEqual(client.meta.config.retries["total_max_attempts"], 4)
+        self.assertEqual(client.meta.config.signature_version, "s3v4")
         self.assertEqual(
             storage.object_parameters,
             {"ServerSideEncryption": "AES256"},
@@ -211,6 +213,7 @@ class S3StorageConfigurationValidationTests(SimpleTestCase):
         self.assertEqual(client_config.read_timeout, 60)
         self.assertEqual(client_config.retries["mode"], "standard")
         self.assertEqual(client_config.retries["total_max_attempts"], 4)
+        self.assertEqual(client_config.signature_version, "s3v4")
         self.assertEqual(
             client_config.s3["addressing_style"],
             settings.SDIX_S3_ADDRESSING_STYLE,
