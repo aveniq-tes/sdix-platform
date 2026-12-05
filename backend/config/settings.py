@@ -339,6 +339,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "sdix.intake.recover_stale_scans",
         "schedule": 60.0,
     },
+    "reconcile-orphaned-intake-artifacts-every-six-hours": {
+        "task": "sdix.intake.reconcile_orphaned_artifacts",
+        "schedule": 21600.0,
+    },
     "dispatch-transformation-outbox-every-15-seconds": {
         "task": "sdix.transformations.dispatch_outbox",
         "schedule": 15.0,
