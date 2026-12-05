@@ -118,7 +118,7 @@ class PrivateS3StorageTests(SimpleTestCase):
     @override_settings(
         AWS_STORAGE_BUCKET_NAME="sdix-private-test",
         AWS_DEFAULT_ACL=None,
-        AWS_QUERYSTRING_AUTH=True,
+        AWS_QUERYSTRING_AUTH=False,
         AWS_S3_FILE_OVERWRITE=False,
         AWS_S3_CUSTOM_DOMAIN=None,
         AWS_S3_OBJECT_PARAMETERS={"ServerSideEncryption": "AES256"},
@@ -130,7 +130,7 @@ class PrivateS3StorageTests(SimpleTestCase):
 
         self.assertEqual(storage.bucket_name, "sdix-private-test")
         self.assertIsNone(storage.default_acl)
-        self.assertTrue(storage.querystring_auth)
+        self.assertFalse(storage.querystring_auth)
         self.assertFalse(storage.file_overwrite)
         with self.assertRaises(ValueError):
             storage.url("organizations/17/private.csv")
