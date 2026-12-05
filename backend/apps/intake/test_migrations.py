@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 from django.contrib.auth import get_user_model
 from django.db import connection, connections
@@ -254,3 +255,47 @@ class IntakeOutboxMigrationExecutorTests(unittest.TestCase):
                 metadata__outbox_event_id=str(self.failed_event_id),
             ).exists()
         )
+
+
+
+class UploadReservationRollbackGuardTests(TestCase):
+    def setUp(self):
+        self.guard = import_module(
+            "apps.intake.migrations.0008_guard_upload_reservation_rollback"
+        ).prevent_rollback_with_active_uploads
+
+    def make_migration_context(self, *, active_uploads):
+        manager = Mock()
+        manager.using.return_value.filter.return_value.exists.return_value = (
+            active_uploads
+        )
+        artifact_model = SimpleNamespace(objects=manager)
+        apps = Mock()
+        apps.get_model.return_value = artifact_model
+        schema_editor = SimpleNamespace(
+            connection=SimpleNamespace(alias="default")
+        )
+        return apps, schema_editor, manager
+
+    def test_rollback_is_allowed_when_no_upload_reservations_are_active(self):
+        apps, schema_editor, manager = self.make_migration_context(
+            active_uploads=False
+        )
+
+        self.guard(apps, schema_editor)
+
+        apps.get_model.assert_called_once_with("intake", "Artifact")
+        manager.using.assert_called_once_with("default")
+        manager.using.return_value.filter.assert_called_once_with(
+            state="uploading"
+        )
+
+    def test_rollback_is_blocked_while_upload_reservations_are_active(self):
+        apps, schema_editor, _manager = self.make_migration_context(
+            active_uploads=True
+        )
+
+        with self.assertRaisesMessage(
+            IrreversibleError, "UPLOADING artifacts exist"
+        ):
+            self.guard(apps, schema_editor)
