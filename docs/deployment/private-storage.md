@@ -29,6 +29,14 @@ SDIX_S3_ENCRYPTION=AES256
 SDIX_S3_KMS_KEY_ID=
 ```
 
+At startup, SDIX validates the bucket name, requires an explicit region, checks
+that the addressing style is one of `auto`, `path`, or `virtual`, and validates
+the endpoint URL before the S3 backend is used. Custom endpoints must be absolute
+HTTP(S) URLs without embedded credentials, query parameters, or fragments.
+HTTPS is mandatory outside DEBUG mode; plain HTTP is accepted only for local
+development endpoints. Bucket names must follow the standard 3-63 character
+lowercase S3 naming format.
+
 For a provider-specific endpoint (for example, an S3-compatible service), set
 `SDIX_S3_ENDPOINT_URL` and use the addressing style required by that provider.
 Use `SDIX_S3_ENCRYPTION=aws:kms` together with `SDIX_S3_KMS_KEY_ID` when a KMS
