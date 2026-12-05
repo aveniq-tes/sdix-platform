@@ -12,7 +12,7 @@ from .models import ResearchExecution, ExecutionAttempt, ExecutionEvent
 @transaction.atomic
 def revalidate_research_execution_authorization(attempt_id, actor, purpose, request=None):
     """Future dispatch/worker entry point must call this while holding the attempt lock."""
-    attempt = ExecutionAttempt.objects.select_for_update().select_related(
+    attempt = ExecutionAttempt.objects.select_for_update(of=("self",)).select_related(
         "execution",
         "execution__project",
         "execution__snapshot",
