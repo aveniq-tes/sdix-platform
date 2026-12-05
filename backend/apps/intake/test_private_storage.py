@@ -203,6 +203,19 @@ class PrivateS3StorageTests(SimpleTestCase):
 
 
 class S3StorageConfigurationValidationTests(SimpleTestCase):
+    def test_default_s3_client_config_has_bounded_timeouts_and_retries(self):
+        from django.conf import settings
+
+        client_config = settings.AWS_S3_CLIENT_CONFIG
+        self.assertEqual(client_config.connect_timeout, 5)
+        self.assertEqual(client_config.read_timeout, 60)
+        self.assertEqual(client_config.retries["mode"], "standard")
+        self.assertEqual(client_config.retries["total_max_attempts"], 4)
+        self.assertEqual(
+            client_config.s3["addressing_style"],
+            settings.SDIX_S3_ADDRESSING_STYLE,
+        )
+
     def valid_config(self, **overrides):
         config = {
             "bucket": "sdix-private-artifacts",
