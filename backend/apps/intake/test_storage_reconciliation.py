@@ -139,7 +139,7 @@ class IntakeStorageReconciliationTests(SimpleTestCase):
         self.assertEqual(result["would_delete"], 1000)
 
 
-class IntakeOrphanCleanupTaskGateTests(SimpleTestCase):
+class IntakeOrphanCleanupRoutingTests(SimpleTestCase):
     def test_scheduled_cleanup_task_is_routed_to_consumed_operations_queue(self):
         from django.conf import settings
 
