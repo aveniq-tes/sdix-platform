@@ -24,6 +24,10 @@ x-celery-runtime: &celery-runtime
     SDIX_S3_ADDRESSING_STYLE: "${SDIX_S3_ADDRESSING_STYLE:-auto}"
     SDIX_S3_ENCRYPTION: "${SDIX_S3_ENCRYPTION:-AES256}"
     SDIX_S3_KMS_KEY_ID: "${SDIX_S3_KMS_KEY_ID:-}"
+    # Optional injected short-lived credentials; omit them to use workload identity.
+    AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+    AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+    AWS_SESSION_TOKEN: "${AWS_SESSION_TOKEN:-}"
   volumes:
     - ./private_uploads:/app/private_uploads
   depends_on:
