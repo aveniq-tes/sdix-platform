@@ -4,6 +4,8 @@ import os
 import dj_database_url
 from dotenv import load_dotenv
 
+from config.storage_config import validate_s3_storage_config
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 REPOSITORY_ROOT = BASE_DIR.parent
 
@@ -190,12 +192,15 @@ SDIX_S3_ENCRYPTION = os.getenv(
 SDIX_S3_KMS_KEY_ID = os.getenv("SDIX_S3_KMS_KEY_ID", "").strip()
 
 if SDIX_PRIVATE_STORAGE_BACKEND == "s3":
-    if not SDIX_S3_BUCKET:
-        raise RuntimeError("SDIX_S3_BUCKET is required for S3 private storage.")
-    if SDIX_S3_ENCRYPTION not in {"AES256", "aws:kms"}:
-        raise RuntimeError("SDIX_S3_ENCRYPTION must be AES256 or aws:kms.")
-    if SDIX_S3_ENCRYPTION == "aws:kms" and not SDIX_S3_KMS_KEY_ID:
-        raise RuntimeError("SDIX_S3_KMS_KEY_ID is required when S3 KMS encryption is enabled.")
+    validate_s3_storage_config(
+        bucket=SDIX_S3_BUCKET,
+        region=SDIX_S3_REGION,
+        endpoint_url=SDIX_S3_ENDPOINT_URL,
+        addressing_style=SDIX_S3_ADDRESSING_STYLE,
+        encryption=SDIX_S3_ENCRYPTION,
+        kms_key_id=SDIX_S3_KMS_KEY_ID,
+        debug=DEBUG,
+    )
 
 AWS_STORAGE_BUCKET_NAME = SDIX_S3_BUCKET
 AWS_S3_REGION_NAME = SDIX_S3_REGION or None
