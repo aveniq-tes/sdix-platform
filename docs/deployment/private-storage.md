@@ -97,3 +97,37 @@ transaction-commit boundary can still leave an unreferenced intake object; a ded
 intake-object inventory/reconciliation workflow should be added before treating that
 edge case as fully closed. Monitor storage errors and failed scan/inspection queues, and
 test backup restoration before production launch.
+
+
+## Intake orphan reconciliation
+
+The intake reconciliation task is scheduled every six hours. It walks only the
+application-owned `organizations/` prefix, checks object modification time, and
+checks whether each candidate storage key is referenced by an `Artifact` row.
+
+The default configuration is deliberately non-destructive:
+
+```dotenv
+SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED=false
+SDIX_INTAKE_ORPHAN_GRACE_HOURS=48
+```
+
+With cleanup disabled, the task reports eligible objects without deleting them.
+Review those reports and confirm that the storage bucket/volume is backed up before
+enabling deletion. To enable cleanup, set
+`SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED=true`. The grace period cannot be configured
+below 24 hours. Each run deletes at most 100 eligible objects by default; the task
+accepts a bounded batch size up to 1,000.
+
+The service completes storage enumeration before deleting anything. If directory
+listing fails, it deletes nothing. Objects with unreadable modification times are
+skipped. Immediately before deletion it checks the database reference again. Local
+filesystem paths are checked for symlinks and path escape before traversal and
+deletion.
+
+This is a compensating cleanup for objects left behind when an upload writes bytes
+but its database transaction does not commit. It does not repair database rows whose
+object is missing; missing-object detection remains part of artifact integrity
+verification and operational monitoring. A grace period reduces the chance of
+racing an unusually slow upload, but cleanup should only be enabled after dry-run
+reports and backup/restore procedures have been reviewed.
