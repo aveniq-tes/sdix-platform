@@ -2,6 +2,7 @@
 
 import logging
 from datetime import timedelta
+from itertools import islice
 from pathlib import Path, PurePosixPath
 
 from django.core.files.storage import FileSystemStorage
@@ -12,9 +13,20 @@ from .storage import quarantine_storage
 
 logger = logging.getLogger(__name__)
 
+
+def _batched(iterable, size):
+    """Yield bounded lists from an iterable without materializing the full input."""
+    iterator = iter(iterable)
+    while True:
+        batch = list(islice(iterator, size))
+        if not batch:
+            return
+        yield batch
+
 DEFAULT_ORPHAN_GRACE_PERIOD = timedelta(hours=48)
 MINIMUM_ORPHAN_GRACE_PERIOD = timedelta(hours=24)
 MAX_RECONCILIATION_BATCH = 1000
+REFERENCE_LOOKUP_BATCH = 500
 MAX_REPORTED_KEYS = 50
 
 
@@ -98,30 +110,53 @@ def reconcile_orphaned_artifacts(
 
     candidates = []
     try:
-        for key in _walk_private_objects(quarantine_storage):
-            result["scanned"] += 1
-            try:
-                modified = quarantine_storage.get_modified_time(key)
-                if timezone.is_naive(modified):
-                    modified = timezone.make_aware(modified, timezone.get_current_timezone())
-            except Exception:
-                result["errors"] += 1
-                logger.exception("Could not read modification time for private object %s", key)
+        # Read object metadata in bounded batches, then resolve database
+        # references with one IN query per batch instead of one query per key.
+        # Deletion still performs a fresh per-key reference check below.
+        for batch in _batched(
+            _walk_private_objects(quarantine_storage),
+            REFERENCE_LOOKUP_BATCH,
+        ):
+            result["scanned"] += len(batch)
+            aged_keys = []
+            for key in batch:
+                try:
+                    modified = quarantine_storage.get_modified_time(key)
+                    if timezone.is_naive(modified):
+                        modified = timezone.make_aware(
+                            modified, timezone.get_current_timezone()
+                        )
+                except Exception:
+                    result["errors"] += 1
+                    logger.exception(
+                        "Could not read modification time for private object %s",
+                        key,
+                    )
+                    continue
+
+                if modified > cutoff:
+                    result["recent"] += 1
+                    continue
+                aged_keys.append(key)
+
+            if not aged_keys:
                 continue
 
-            if modified > cutoff:
-                result["recent"] += 1
-                continue
+            referenced_keys = set(
+                Artifact.objects.filter(file__in=aged_keys).values_list(
+                    "file", flat=True
+                )
+            )
+            for key in aged_keys:
+                if key in referenced_keys:
+                    result["referenced"] += 1
+                    continue
 
-            if Artifact.objects.filter(file=key).exists():
-                result["referenced"] += 1
-                continue
-
-            result["eligible"] += 1
-            if len(result["sample_keys"]) < MAX_REPORTED_KEYS:
-                result["sample_keys"].append(key)
-            if len(candidates) < limit:
-                candidates.append(key)
+                result["eligible"] += 1
+                if len(result["sample_keys"]) < MAX_REPORTED_KEYS:
+                    result["sample_keys"].append(key)
+                if len(candidates) < limit:
+                    candidates.append(key)
     except Exception:
         result["errors"] += 1
         logger.exception("Private intake storage enumeration failed; no objects were deleted.")
