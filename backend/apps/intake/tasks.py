@@ -160,3 +160,19 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
 def recover_stale_quarantine_scans_task(stale_minutes=15):
     """Fail and requeue scans abandoned by a lost worker."""
     return {"recovered": recover_stale_scans(stale_minutes=stale_minutes)}
+
+
+@shared_task(name="sdix.intake.reconcile_orphaned_artifacts")
+def reconcile_orphaned_intake_artifacts_task(batch_size=100):
+    """Report or remove aged unreferenced intake objects under the safety gate."""
+    from django.conf import settings
+    from .services import reconcile_orphaned_artifacts
+
+    enabled = settings.SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED
+    result = reconcile_orphaned_artifacts(
+        older_than=timedelta(hours=settings.SDIX_INTAKE_ORPHAN_GRACE_HOURS),
+        limit=batch_size,
+        dry_run=not enabled,
+    )
+    result["cleanup_enabled"] = enabled
+    return result
