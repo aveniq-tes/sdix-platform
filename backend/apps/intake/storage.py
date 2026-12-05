@@ -80,6 +80,13 @@ class PrivateS3Storage(S3Storage):
         kwargs["custom_domain"] = None
         super().__init__(*args, **kwargs)
 
+    def get_object_parameters(self, name):
+        # Never allow a global or per-instance object parameter to attach a
+        # public ACL to private SDIX artifacts.
+        parameters = super().get_object_parameters(name)
+        parameters.pop("ACL", None)
+        return parameters
+
     def url(self, name):
         raise ValueError("Quarantine objects do not have public URLs.")
 
