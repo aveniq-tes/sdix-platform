@@ -119,13 +119,14 @@ The schema change is in migration
 procedure before deploying code that uses the new fields and state.
 
 Migration `0008_guard_upload_reservation_rollback` prevents reversing the reservation
-schema while any artifact remains in the `uploading` state. For an application
-rollback, prefer rolling back the application code while keeping the additive
-database migration applied. Before considering a schema rollback, stop new uploads,
-allow the reservation recovery task to settle every in-flight artifact to
-`quarantined` or `failed`, and verify that no upload reservation remains active.
-Do not remove the reservation columns while a recovery task or upload writer can
-still depend on them.
+schema while any artifact remains in the `uploading` state. For a rollback to code
+that predates upload reservations, stop new uploads and keep the compatible
+reservation-recovery worker running until every in-flight artifact has settled to
+`quarantined` or `failed`; otherwise the older code will leave those rows
+unprocessed. Prefer rolling back application code while keeping the additive
+database migrations applied. A schema rollback is a separate, higher-risk action:
+verify that no upload reservation remains active, and do not remove the reservation
+columns while any upload writer or recovery task can still depend on them.
 
 Transformation output candidates continue to use their separate staging and
 reconciliation workflow. Monitor reservation recovery, storage errors, and failed
