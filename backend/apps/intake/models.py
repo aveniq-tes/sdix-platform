@@ -68,11 +68,11 @@ class Artifact(models.Model):
             models.Index(
                 fields=["state", "created_at"],
                 name="intake_state_created_idx",
-            )
-,            models.Index(
+            ),
+            models.Index(
                 fields=["state", "upload_lease_expires_at"],
                 name="intake_upload_lease_idx",
-            )
+            ),
         ]
 
     def save(self, *args, **kwargs):
