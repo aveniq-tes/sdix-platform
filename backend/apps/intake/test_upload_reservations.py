@@ -160,6 +160,34 @@ class UploadReservationRecoveryTests(TestCase):
             ArtifactScanOutboxEvent.objects.filter(artifact=self.artifact).exists()
         )
 
+    def test_integrity_failed_upload_is_not_retried_by_manual_scanner(self):
+        self.recover(
+            FakeStorage(exists=True),
+            (False, "checksum_mismatch", "0" * 64, len(self.payload)),
+        )
+
+        from .management.commands.scan_quarantine import process_artifact
+
+        class ScannerMustNotRun:
+            called = False
+
+            def scan_stream(self, source, max_bytes):
+                self.called = True
+                raise AssertionError("An upload-integrity failure must not be scanned.")
+
+            def version(self):
+                return "unused"
+
+        scanner = ScannerMustNotRun()
+        result = process_artifact(
+            self.artifact.pk,
+            scanner=scanner,
+            retry_failed=True,
+        )
+
+        self.assertEqual(result, Artifact.State.FAILED)
+        self.assertFalse(scanner.called)
+
     def test_unexpired_upload_lease_is_not_recovered(self):
         self.artifact.upload_lease_expires_at = timezone.now() + timedelta(hours=1)
         self.artifact.save(update_fields=["upload_lease_expires_at"])
