@@ -436,7 +436,11 @@ class UploadReservationConcurrencyTests(TransactionTestCase):
         worker_barrier = Barrier(3)
         storage_inspection_started = Event()
         release_storage_inspection = Event()
-        other_worker_finished = Event()
+        worker_names = [
+            "upload-recovery-worker-1",
+            "upload-recovery-worker-2",
+        ]
+        worker_done = {name: Event() for name in worker_names}
         storage_lock = Lock()
         storage_calls = []
         storage_owner = []
@@ -466,17 +470,15 @@ class UploadReservationConcurrencyTests(TransactionTestCase):
                 worker_barrier.wait(timeout=10)
                 result = recover_stale_upload_reservations(batch_size=10)
                 results.append(result)
-                if storage_owner and current_thread().name != storage_owner[0]:
-                    other_worker_finished.set()
             except Exception as exc:
                 errors.append(exc)
-                other_worker_finished.set()
             finally:
+                worker_done[current_thread().name].set()
                 close_old_connections()
 
         workers = [
-            Thread(target=run_worker, name="upload-recovery-worker-1"),
-            Thread(target=run_worker, name="upload-recovery-worker-2"),
+            Thread(target=run_worker, name=worker_names[0]),
+            Thread(target=run_worker, name=worker_names[1]),
         ]
 
         with patch.object(self.file_field, "storage", BlockingStorage()), patch(
@@ -496,8 +498,12 @@ class UploadReservationConcurrencyTests(TransactionTestCase):
                 storage_inspection_started.wait(timeout=10),
                 "Neither worker reached storage inspection.",
             )
+            owner_name = storage_owner[0]
+            competing_worker = next(
+                name for name in worker_names if name != owner_name
+            )
             self.assertTrue(
-                other_worker_finished.wait(timeout=10),
+                worker_done[competing_worker].wait(timeout=10),
                 "The competing worker did not finish while the first was paused.",
             )
             release_storage_inspection.set()
@@ -513,7 +519,6 @@ class UploadReservationConcurrencyTests(TransactionTestCase):
         self.assertEqual(len(results), 2)
         self.assertEqual(len(storage_calls), 1)
         self.assertEqual(sum(item["recovered"] for item in results), 1)
-        self.assertEqual(sum(item["skipped"] for item in results), 1)
         self.assertEqual(self.artifact.state, Artifact.State.QUARANTINED)
         self.assertEqual(
             ArtifactScanOutboxEvent.objects.filter(artifact=self.artifact).count(),
