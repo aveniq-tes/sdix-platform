@@ -862,7 +862,10 @@ def execute_transformation(*, execution_id):
 
 @transaction.atomic
 def complete_verification(*, execution, actor, request=None):
-    locked = TransformationExecution.objects.select_for_update().select_related(
+    # Lock only the execution row. The nullable output relations in
+    # select_related() must not be included in PostgreSQL's FOR UPDATE
+    # target list; otherwise verification fails with an outer-join error.
+    locked = TransformationExecution.objects.select_for_update(of=("self",)).select_related(
         "proposal__organization", "proposal__source_version", "proposal__dataset",
         "output_version", "output_artifact", "requested_by",
     ).get(pk=execution.pk)
