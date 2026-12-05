@@ -17,6 +17,13 @@ x-celery-runtime: &celery-runtime
     CELERY_RESULT_BACKEND: redis://redis:6379/2
     SDIX_CLAMAV_HOST: clamav
     SDIX_PRIVATE_UPLOAD_ROOT: /app/private_uploads
+    SDIX_PRIVATE_STORAGE_BACKEND: "${SDIX_PRIVATE_STORAGE_BACKEND:-local}"
+    SDIX_S3_BUCKET: "${SDIX_S3_BUCKET:-}"
+    SDIX_S3_REGION: "${SDIX_S3_REGION:-}"
+    SDIX_S3_ENDPOINT_URL: "${SDIX_S3_ENDPOINT_URL:-}"
+    SDIX_S3_ADDRESSING_STYLE: "${SDIX_S3_ADDRESSING_STYLE:-auto}"
+    SDIX_S3_ENCRYPTION: "${SDIX_S3_ENCRYPTION:-AES256}"
+    SDIX_S3_KMS_KEY_ID: "${SDIX_S3_KMS_KEY_ID:-}"
   volumes:
     - ./private_uploads:/app/private_uploads
   depends_on:
