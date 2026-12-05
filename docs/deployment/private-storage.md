@@ -61,6 +61,61 @@ Configure the bucket outside Django with these controls:
 7. Configure lifecycle and deletion policies deliberately; do not automatically
    expire active dataset artifacts.
 
+### Application role permissions (AWS S3)
+
+The runtime role should have access only to the SDIX bucket and the
+`organizations/` object namespace. For an AWS S3 deployment, adapt this identity
+policy and replace the bucket name:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListSDIXPrivateNamespace",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::sdix-private-artifacts",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "organizations",
+            "organizations/",
+            "organizations/*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ReadWriteSDIXPrivateObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::sdix-private-artifacts/organizations/*"
+    }
+  ]
+}
+```
+
+The list permission is needed by the scheduled orphan-reconciliation dry run;
+`s3:GetObject` covers object reads and metadata checks (including HEAD), and
+`s3:PutObject` covers ordinary and multipart writes. Add `s3:DeleteObject` to the
+object statement only when `SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED=true` has been
+explicitly approved. Do not grant ACL permissions: SDIX does not set object ACLs.
+The application role does not need bucket administration, bucket-policy changes,
+versioning administration, or permanent object-version deletion.
+
+When using a customer-managed KMS key, also grant the application role
+`kms:GenerateDataKey` and `kms:Decrypt` on that specific key, and configure the KMS
+key policy to allow the role. Multipart SSE-KMS uploads need both permissions.
+Do not grant broad KMS access.
+
+For S3-compatible providers, translate these capabilities into the provider's
+equivalent bucket and object permissions; AWS IAM policy syntax is not portable.
+
 SDIX does not generate public or presigned download URLs. Any future download API
 must perform organization membership, dataset permission, and purpose checks before
 streaming an object through the application or issuing a narrowly scoped, short-lived
