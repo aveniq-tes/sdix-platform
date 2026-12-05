@@ -167,6 +167,9 @@ class PrivateS3StorageTests(SimpleTestCase):
         parameters = storage.get_object_parameters("organizations/17/a.txt")
         self.assertNotIn("ACL", parameters)
         self.assertEqual(parameters, {"ServerSideEncryption": "AES256"})
+        write_parameters = storage._get_write_parameters("organizations/17/a.txt")
+        self.assertNotIn("ACL", write_parameters)
+        self.assertEqual(write_parameters["ServerSideEncryption"], "AES256")
     @override_settings(
         AWS_STORAGE_BUCKET_NAME="sdix-private-test",
         AWS_S3_OBJECT_PARAMETERS={},
