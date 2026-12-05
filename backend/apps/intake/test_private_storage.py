@@ -141,6 +141,21 @@ class PrivateS3StorageTests(SimpleTestCase):
             PrivateS3Storage()
 
 
+    @override_settings(AWS_STORAGE_BUCKET_NAME="sdix-private-test")
+    def test_security_critical_storage_options_cannot_be_overridden(self):
+        storage = PrivateS3Storage(
+            default_acl="public-read",
+            querystring_auth=True,
+            file_overwrite=True,
+            custom_domain="cdn.example.test",
+        )
+
+        self.assertIsNone(storage.default_acl)
+        self.assertFalse(storage.querystring_auth)
+        self.assertFalse(storage.file_overwrite)
+        self.assertIsNone(storage.custom_domain)
+
+
     @override_settings(
         AWS_STORAGE_BUCKET_NAME="sdix-private-test",
         AWS_S3_REGION_NAME="eu-central-1",
