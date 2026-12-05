@@ -144,6 +144,14 @@ def process_artifact(
         if artifact is None:
             return None
 
+        # Upload-integrity failures are not malware-scan failures. Keep them
+        # out of the manual --retry-failed path until an operator reviews them.
+        if (
+            artifact.state == Artifact.State.FAILED
+            and artifact.scan_details.get("error_type") == "upload_recovery_failed"
+        ):
+            return artifact.state
+
         if _terminal_state(artifact.state):
             if event is not None:
                 event.status = ArtifactScanOutboxEvent.Status.COMPLETED
