@@ -315,6 +315,7 @@ CELERY_TASK_ROUTES = {
     "sdix.intake.scan_artifact": {"queue": "scanning"},
     "sdix.intake.dispatch_scan_outbox": {"queue": "inspections"},
     "sdix.intake.recover_stale_scans": {"queue": "inspections"},
+    "sdix.intake.recover_upload_reservations": {"queue": "inspections"},
     "sdix.intake.reconcile_orphaned_artifacts": {"queue": "inspections"},
     "sdix.transformations.execute": {"queue": "inspections"},
     "sdix.transformations.dispatch_outbox": {"queue": "inspections"},
@@ -338,6 +339,10 @@ CELERY_BEAT_SCHEDULE = {
     },
     "recover-stale-intake-scans-every-minute": {
         "task": "sdix.intake.recover_stale_scans",
+        "schedule": 60.0,
+    },
+    "recover-stale-intake-upload-reservations-every-minute": {
+        "task": "sdix.intake.recover_upload_reservations",
         "schedule": 60.0,
     },
     "reconcile-orphaned-intake-artifacts-every-six-hours": {
