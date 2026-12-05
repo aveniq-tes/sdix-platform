@@ -77,16 +77,17 @@ reviewed lifecycle and records-retention policy.
 
 ### Application role permissions (AWS S3)
 
-The runtime role should have access only to the SDIX bucket and the
-`organizations/` object namespace. For an AWS S3 deployment, adapt this identity
-policy and replace the bucket name:
+The intake and transformation subsystems share `quarantine_storage`, but use
+separate object namespaces: intake artifacts use `organizations/*`, while
+transformation candidates use `transformations/*`. For an AWS S3 deployment,
+adapt this identity policy and replace the bucket name:
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ListSDIXPrivateNamespace",
+      "Sid": "ListIntakeNamespaceForDryRunReconciliation",
       "Effect": "Allow",
       "Action": ["s3:ListBucket"],
       "Resource": "arn:aws:s3:::sdix-private-artifacts",
@@ -101,7 +102,7 @@ policy and replace the bucket name:
       }
     },
     {
-      "Sid": "ReadWriteSDIXPrivateObjects",
+      "Sid": "ReadWriteIntakeArtifacts",
       "Effect": "Allow",
       "Action": [
         "s3:GetObject",
@@ -109,18 +110,31 @@ policy and replace the bucket name:
         "s3:AbortMultipartUpload"
       ],
       "Resource": "arn:aws:s3:::sdix-private-artifacts/organizations/*"
+    },
+    {
+      "Sid": "ReadWriteAndReconcileTransformationObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::sdix-private-artifacts/transformations/*"
     }
   ]
 }
 ```
 
-The list permission is needed by the scheduled orphan-reconciliation dry run;
+The list permission is needed by the scheduled intake orphan-reconciliation dry run.
 `s3:GetObject` covers object reads and metadata checks (including HEAD), and
-`s3:PutObject` covers ordinary and multipart writes. Add `s3:DeleteObject` to the
-object statement only when `SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED=true` has been
-explicitly approved. Do not grant ACL permissions: SDIX does not set object ACLs.
-The application role does not need bucket administration, bucket-policy changes,
-versioning administration, or permanent object-version deletion.
+`s3:PutObject` covers ordinary and multipart writes. Transformation reconciliation
+deletes only verified, unreferenced candidates, so its `transformations/*` statement
+includes `s3:DeleteObject`. Add `s3:DeleteObject` to the `organizations/*` statement
+only when `SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED=true` has been explicitly approved.
+Do not grant ACL permissions: SDIX does not set object ACLs. The application role
+does not need bucket administration, bucket-policy changes, versioning
+administration, or permanent object-version deletion.
 
 When using a customer-managed KMS key, also grant the application role
 `kms:GenerateDataKey` and `kms:Decrypt` on that specific key, and configure the KMS
@@ -157,12 +171,24 @@ from the new backend.
 
 A migration must be a separate controlled operation:
 
-1. Pause uploads and background processing, or use a verified dual-write/cutover plan.
-2. Copy each referenced object while preserving its exact storage key.
-3. Verify copied byte size and SHA-256 against the corresponding Artifact record.
-4. Compare the complete set of database-referenced keys with the destination objects.
-5. Switch web and worker processes together, then run artifact integrity checks.
-6. Retain the source volume read-only until the destination has been proven and backed up.
+1. Pause uploads and background processing.
+2. While the current backend is still configured, run
+   `python backend/manage.py migrate_legacy_artifact_storage --execute` to move
+   any remaining `pending/` Artifact keys to their tenant-scoped
+   `organizations/` keys. Resolve every reported failure before continuing.
+   This command rekeys objects within the currently configured backend; it does
+   not transfer data between local storage and S3.
+3. Copy each database-referenced object from the current backend to S3 while
+   preserving its exact storage key.
+4. Verify copied byte size and SHA-256 against the corresponding Artifact record.
+5. Compare the complete set of database-referenced keys with the destination objects.
+6. Switch web and worker processes together, then run artifact integrity checks
+   and verify transformation execution/reconciliation.
+7. Retain the source volume read-only until the destination has been proven and backed up.
+
+The legacy rekey command does not delete its old `pending/` source objects. Keep the
+source volume archived through the rollback/retention window and handle those
+unreferenced legacy objects through a separate, reviewed cleanup process.
 
 The current application change adds backend support; it does not perform this migration
 automatically.
