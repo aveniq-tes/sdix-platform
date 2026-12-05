@@ -88,18 +88,38 @@ A migration must be a separate controlled operation:
 The current application change adds backend support; it does not perform this migration
 automatically.
 
-## Failure handling
+## Durable intake upload reservations
 
-The intake upload view removes a newly written object when an exception occurs during
-artifact registration. Transformation output candidates also have a reconciliation
-task for interrupted staging/registration. A process or database failure at the exact
-transaction-commit boundary can still leave an unreferenced intake object; a dedicated
-intake-object inventory/reconciliation workflow should be added before treating that
-edge case as fully closed. Monitor storage errors and failed scan/inspection queues, and
-test backup restoration before production launch.
+Intake uploads use a database-first reservation lifecycle. Before writing object bytes,
+the API commits an `Artifact` row in the `uploading` state with its final immutable
+storage key, expected SHA-256/size, a unique fencing token, and a two-hour lease. The
+object write happens outside the database transaction. Only after the write succeeds
+does a second transaction move the artifact to `quarantined` and create its scan-outbox
+event.
 
+A recovery task runs every minute on the `inspections` queue. It claims expired
+reservations with a new fencing token, checks whether the object exists, and verifies
+its byte size and SHA-256 against the reserved metadata. Verified objects are moved to
+quarantine and queued for malware scanning. Missing or invalid objects are marked
+`failed` and retained for governed review; transient storage errors are deferred with
+a renewed lease. Recovery never deletes the object.
+
+The `Artifact` row is the reservation record, so an object written after a process
+crash remains referenced and cannot be mistaken for an orphan by the cleanup task.
+The schema change is in migration
+`0007_artifact_upload_reservations`; apply it through the deployment migration
+procedure before deploying code that uses the new fields and state.
+
+Transformation output candidates continue to use their separate staging and
+reconciliation workflow. Monitor reservation recovery, storage errors, and failed
+scan/inspection queues, and test backup restoration before production launch.
 
 ## Intake orphan reconciliation
+
+This is a last-resort compensating cleanup for objects that have no database
+reservation or artifact reference. It is not the normal recovery path for an interrupted
+intake request; the durable upload-reservation task handles that lifecycle first.
+
 
 The intake reconciliation task is scheduled every six hours. It walks only the
 application-owned `organizations/` prefix, checks object modification time, and
