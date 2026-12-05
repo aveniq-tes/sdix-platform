@@ -73,7 +73,7 @@ class PrivateS3Storage(S3Storage):
                 "SDIX_S3_BUCKET is required when S3 private storage is selected."
             )
         kwargs.setdefault("default_acl", None)
-        kwargs.setdefault("querystring_auth", True)
+        kwargs.setdefault("querystring_auth", False)
         kwargs.setdefault("file_overwrite", False)
         kwargs.setdefault("custom_domain", None)
         super().__init__(*args, **kwargs)
