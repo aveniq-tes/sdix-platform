@@ -76,6 +76,12 @@ class UploadReservationRecoveryTests(TestCase):
             upload_token=uuid4(),
             upload_lease_expires_at=timezone.now() - timedelta(minutes=1),
         )
+        # Recovery tests below exercise the second, post-settlement verification
+        # pass. A separate test covers the initial probe/defer pass.
+        self.artifact.scan_details = {
+            "upload_recovery_probe_at": (timezone.now() - timedelta(minutes=16)).isoformat()
+        }
+        self.artifact.save(update_fields=["scan_details"])
         self.file_field = Artifact._meta.get_field("file")
 
     def recover(self, storage, verification):
@@ -84,6 +90,31 @@ class UploadReservationRecoveryTests(TestCase):
             return_value=verification,
         ):
             return recover_stale_upload_reservations()
+
+    def test_first_expired_lease_only_starts_settlement_probe(self):
+        self.artifact.scan_details = {}
+        self.artifact.save(update_fields=["scan_details"])
+        old_token = self.artifact.upload_token
+        file_storage = self.file_field.storage
+
+        with patch.object(file_storage, "exists", side_effect=AssertionError(
+            "Storage must not be inspected during the initial settlement window."
+        )):
+            result = recover_stale_upload_reservations()
+
+        self.artifact.refresh_from_db()
+        self.assertEqual(result["checked"], 0)
+        self.assertEqual(result["deferred"], 1)
+        self.assertEqual(self.artifact.state, Artifact.State.UPLOADING)
+        self.assertNotEqual(self.artifact.upload_token, old_token)
+        self.assertGreater(
+            self.artifact.upload_lease_expires_at,
+            timezone.now(),
+        )
+        self.assertIn("upload_recovery_probe_at", self.artifact.scan_details)
+        self.assertFalse(
+            ArtifactScanOutboxEvent.objects.filter(artifact=self.artifact).exists()
+        )
 
     def test_valid_stored_object_is_finalized_and_queued_for_scanning(self):
         result = self.recover(
