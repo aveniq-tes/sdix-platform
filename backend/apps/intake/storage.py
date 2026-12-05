@@ -72,10 +72,12 @@ class PrivateS3Storage(S3Storage):
             raise ImproperlyConfigured(
                 "SDIX_S3_BUCKET is required when S3 private storage is selected."
             )
-        kwargs.setdefault("default_acl", None)
-        kwargs.setdefault("querystring_auth", False)
-        kwargs.setdefault("file_overwrite", False)
-        kwargs.setdefault("custom_domain", None)
+        # These options are security invariants for SDIX private objects,
+        # not caller-configurable defaults.
+        kwargs["default_acl"] = None
+        kwargs["querystring_auth"] = False
+        kwargs["file_overwrite"] = False
+        kwargs["custom_domain"] = None
         super().__init__(*args, **kwargs)
 
     def url(self, name):
