@@ -92,8 +92,6 @@ def recover_stale_upload_reservations(*, batch_size=100, now=None):
                     expected_version=artifact.dataset_version,
                     max_bytes=settings.SDIX_MAX_UPLOAD_BYTES,
                 )
-                if not verified and reason == "storage_unavailable":
-                    reason = "storage_unavailable"
         except Exception:
             logger.exception(
                 "Could not inspect expired private upload reservation %s",
