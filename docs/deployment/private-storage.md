@@ -142,9 +142,11 @@ and bucket/endpoint configuration. A worker using local storage cannot read an o
 written to an unrelated web-server disk. With local storage, all processes must mount
 the same durable volume at the configured `SDIX_PRIVATE_UPLOAD_ROOT`.
 
-The supplied Compose worker profile passes the backend configuration to workers.
-For S3 deployments, provide credentials through the container's workload identity or
-secret manager; do not bake credentials into the image.
+The supplied Compose worker profile passes the backend configuration to workers and
+forwards `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`
+when they are explicitly injected into the Compose environment. Prefer workload
+identity or the deployment platform's secret manager; do not put credentials in
+the Compose file, image, or committed environment templates.
 
 ## Migrating existing local artifacts
 
