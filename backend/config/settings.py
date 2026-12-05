@@ -220,6 +220,7 @@ AWS_S3_CLIENT_CONFIG = Config(
     connect_timeout=5,
     read_timeout=60,
     retries={"mode": "standard", "total_max_attempts": 4},
+    signature_version="s3v4",
     s3={"addressing_style": SDIX_S3_ADDRESSING_STYLE},
 )
 AWS_S3_OBJECT_PARAMETERS = {
