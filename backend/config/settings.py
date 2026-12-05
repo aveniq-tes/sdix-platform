@@ -2,6 +2,7 @@ from pathlib import Path
 import os
 
 import dj_database_url
+from botocore.config import Config
 from dotenv import load_dotenv
 
 from config.storage_config import validate_s3_storage_config
@@ -211,6 +212,16 @@ AWS_QUERYSTRING_AUTH = True
 AWS_S3_FILE_OVERWRITE = False
 AWS_S3_CUSTOM_DOMAIN = None
 AWS_S3_VERIFY = True
+AWS_S3_SIGNATURE_VERSION = "s3v4"
+# Bound remote-storage latency and use Botocore's standard retry policy.
+# The addressing style is included here because an explicit client_config
+# takes precedence over AWS_S3_ADDRESSING_STYLE in django-storages.
+AWS_S3_CLIENT_CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=60,
+    retries={"mode": "standard", "total_max_attempts": 4},
+    s3={"addressing_style": SDIX_S3_ADDRESSING_STYLE},
+)
 AWS_S3_OBJECT_PARAMETERS = {
     "ServerSideEncryption": SDIX_S3_ENCRYPTION,
 }
