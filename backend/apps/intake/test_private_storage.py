@@ -10,7 +10,7 @@ from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, override_settings
 
 from .models import artifact_upload_to
-from .storage import QuarantineStorage
+from .storage import PrivateS3Storage, QuarantineStorage
 
 
 class ArtifactUploadKeyTests(SimpleTestCase):
@@ -107,3 +107,30 @@ class QuarantineStorageTests(SimpleTestCase):
             with self.make_storage(link_root, base / "static"):
                 with self.assertRaises(ImproperlyConfigured):
                     QuarantineStorage()
+
+
+class PrivateS3StorageTests(SimpleTestCase):
+    @override_settings(
+        AWS_STORAGE_BUCKET_NAME="sdix-private-test",
+        AWS_DEFAULT_ACL=None,
+        AWS_QUERYSTRING_AUTH=True,
+        AWS_S3_FILE_OVERWRITE=False,
+        AWS_S3_CUSTOM_DOMAIN=None,
+        AWS_S3_OBJECT_PARAMETERS={"ServerSideEncryption": "AES256"},
+        AWS_S3_REGION_NAME="us-east-1",
+        AWS_S3_ENDPOINT_URL=None,
+    )
+    def test_s3_backend_is_private_and_disables_public_urls(self):
+        storage = PrivateS3Storage()
+
+        self.assertEqual(storage.bucket_name, "sdix-private-test")
+        self.assertIsNone(storage.default_acl)
+        self.assertTrue(storage.querystring_auth)
+        self.assertFalse(storage.file_overwrite)
+        with self.assertRaises(ValueError):
+            storage.url("organizations/17/private.csv")
+
+    @override_settings(AWS_STORAGE_BUCKET_NAME="")
+    def test_s3_backend_requires_a_bucket(self):
+        with self.assertRaises(ImproperlyConfigured):
+            PrivateS3Storage()
