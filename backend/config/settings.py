@@ -168,6 +168,50 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 _private_upload_root = os.getenv("SDIX_PRIVATE_UPLOAD_ROOT", "").strip()
 SDIX_PRIVATE_UPLOAD_ROOT = Path(_private_upload_root) if _private_upload_root else REPOSITORY_ROOT / "private_uploads"
+
+# Private artifact storage. Local storage remains useful for development and
+# single-host deployments; S3-compatible storage is recommended for multi-host
+# production so web and worker processes share the same durable objects.
+SDIX_PRIVATE_STORAGE_BACKEND = os.getenv(
+    "SDIX_PRIVATE_STORAGE_BACKEND", "local"
+).strip().lower()
+if SDIX_PRIVATE_STORAGE_BACKEND not in {"local", "s3"}:
+    raise RuntimeError("SDIX_PRIVATE_STORAGE_BACKEND must be either 'local' or 's3'.")
+
+SDIX_S3_BUCKET = os.getenv("SDIX_S3_BUCKET", "").strip()
+SDIX_S3_REGION = os.getenv("SDIX_S3_REGION", "").strip()
+SDIX_S3_ENDPOINT_URL = os.getenv("SDIX_S3_ENDPOINT_URL", "").strip() or None
+SDIX_S3_ADDRESSING_STYLE = os.getenv(
+    "SDIX_S3_ADDRESSING_STYLE", "auto"
+).strip().lower()
+SDIX_S3_ENCRYPTION = os.getenv(
+    "SDIX_S3_ENCRYPTION", "AES256"
+).strip()
+SDIX_S3_KMS_KEY_ID = os.getenv("SDIX_S3_KMS_KEY_ID", "").strip()
+
+if SDIX_PRIVATE_STORAGE_BACKEND == "s3":
+    if not SDIX_S3_BUCKET:
+        raise RuntimeError("SDIX_S3_BUCKET is required for S3 private storage.")
+    if SDIX_S3_ENCRYPTION not in {"AES256", "aws:kms"}:
+        raise RuntimeError("SDIX_S3_ENCRYPTION must be AES256 or aws:kms.")
+    if SDIX_S3_ENCRYPTION == "aws:kms" and not SDIX_S3_KMS_KEY_ID:
+        raise RuntimeError("SDIX_S3_KMS_KEY_ID is required when S3 KMS encryption is enabled.")
+
+AWS_STORAGE_BUCKET_NAME = SDIX_S3_BUCKET
+AWS_S3_REGION_NAME = SDIX_S3_REGION or None
+AWS_S3_ENDPOINT_URL = SDIX_S3_ENDPOINT_URL
+AWS_S3_ADDRESSING_STYLE = SDIX_S3_ADDRESSING_STYLE
+AWS_DEFAULT_ACL = None
+AWS_QUERYSTRING_AUTH = True
+AWS_S3_FILE_OVERWRITE = False
+AWS_S3_CUSTOM_DOMAIN = None
+AWS_S3_VERIFY = True
+AWS_S3_OBJECT_PARAMETERS = {
+    "ServerSideEncryption": SDIX_S3_ENCRYPTION,
+}
+if SDIX_S3_ENCRYPTION == "aws:kms":
+    AWS_S3_OBJECT_PARAMETERS["SSEKMSKeyId"] = SDIX_S3_KMS_KEY_ID
+
 SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
 DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
