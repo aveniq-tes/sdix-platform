@@ -1,0 +1,99 @@
+# Private artifact storage
+
+SDIX stores uploaded artifacts and transformation outputs in private quarantine. The
+storage backend is selected with `SDIX_PRIVATE_STORAGE_BACKEND`.
+
+## Supported backends
+
+- `local`: private filesystem storage. Suitable for development and a single-host
+  deployment when the path is persistent, backed up, and mounted at the same path
+  for every web and worker process that handles artifacts.
+- `s3`: S3-compatible object storage. Recommended when web and worker processes run
+  on different hosts or containers, or when the platform needs durable shared storage.
+
+Both backends expose the same Django storage interface. Artifact code uses storage
+operations rather than depending on a local filesystem path. Public URL generation
+is deliberately disabled for both backends.
+
+## S3-compatible configuration
+
+Install dependencies from the repository's pinned `requirements.txt`, then configure:
+
+```dotenv
+SDIX_PRIVATE_STORAGE_BACKEND=s3
+SDIX_S3_BUCKET=sdix-private-artifacts
+SDIX_S3_REGION=eu-west-1
+SDIX_S3_ENDPOINT_URL=
+SDIX_S3_ADDRESSING_STYLE=auto
+SDIX_S3_ENCRYPTION=AES256
+SDIX_S3_KMS_KEY_ID=
+```
+
+For a provider-specific endpoint (for example, an S3-compatible service), set
+`SDIX_S3_ENDPOINT_URL` and use the addressing style required by that provider.
+Use `SDIX_S3_ENCRYPTION=aws:kms` together with `SDIX_S3_KMS_KEY_ID` when a KMS
+key is required.
+
+Do not put cloud access keys in source control or in this template. Prefer workload
+identity / instance roles with the minimum permissions needed by the application and
+workers. If static credentials are unavoidable, inject them through the deployment
+platform's secret manager.
+
+## Required bucket controls
+
+Configure the bucket outside Django with these controls:
+
+1. Block all public access and do not configure a public website endpoint.
+2. Keep object ACLs disabled or private. SDIX sets no public ACL.
+3. Require TLS for object API requests.
+4. Enable provider-side encryption; SDIX requests server-side encryption on writes.
+5. Enable object versioning where supported and configure protected backups/retention.
+6. Restrict the application role to the required bucket and object prefix. Separate
+   operational/backup roles from the application role.
+7. Configure lifecycle and deletion policies deliberately; do not automatically
+   expire active dataset artifacts.
+
+SDIX does not generate public or presigned download URLs. Any future download API
+must perform organization membership, dataset permission, and purpose checks before
+streaming an object through the application or issuing a narrowly scoped, short-lived
+URL.
+
+## Deployment consistency
+
+Every web process, Celery worker, and maintenance process must use the same backend
+and bucket/endpoint configuration. A worker using local storage cannot read an object
+written to an unrelated web-server disk. With local storage, all processes must mount
+the same durable volume at the configured `SDIX_PRIVATE_UPLOAD_ROOT`.
+
+The supplied Compose worker profile passes the backend configuration to workers.
+For S3 deployments, provide credentials through the container's workload identity or
+secret manager; do not bake credentials into the image.
+
+## Migrating existing local artifacts
+
+Changing `SDIX_PRIVATE_STORAGE_BACKEND` does not copy existing objects. Do not switch
+an installation with existing uploads directly from `local` to `s3`: database rows
+will continue to point at their existing storage keys, but the objects will be absent
+from the new backend.
+
+A migration must be a separate controlled operation:
+
+1. Pause uploads and background processing, or use a verified dual-write/cutover plan.
+2. Copy each referenced object while preserving its exact storage key.
+3. Verify copied byte size and SHA-256 against the corresponding Artifact record.
+4. Compare the complete set of database-referenced keys with the destination objects.
+5. Switch web and worker processes together, then run artifact integrity checks.
+6. Retain the source volume read-only until the destination has been proven and backed up.
+
+The current application change adds backend support; it does not perform this migration
+automatically.
+
+## Failure handling
+
+The intake upload view removes a newly written object when an exception occurs during
+artifact registration. Transformation output candidates also have a reconciliation
+task for interrupted staging/registration. A process or database failure at the exact
+transaction-commit boundary can still leave an unreferenced intake object; a dedicated
+intake-object inventory/reconciliation workflow should be added before treating that
+edge case as fully closed. Monitor storage errors and failed scan/inspection queues, and
+test backup restoration before production launch.
