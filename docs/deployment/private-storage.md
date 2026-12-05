@@ -37,6 +37,11 @@ HTTPS is mandatory outside DEBUG mode; plain HTTP is accepted only for local
 development endpoints. Bucket names must follow the standard 3-63 character
 lowercase S3 naming format.
 
+The S3 client uses Signature Version 4, a 5-second connection timeout, a
+60-second read timeout, and Botocore standard retries with four total attempts.
+These bounds apply to individual SDK requests; the upload reservation and recovery
+leases remain separate application-level controls.
+
 For a provider-specific endpoint (for example, an S3-compatible service), set
 `SDIX_S3_ENDPOINT_URL` and use the addressing style required by that provider.
 Use `SDIX_S3_ENCRYPTION=aws:kms` together with `SDIX_S3_KMS_KEY_ID` when a KMS
