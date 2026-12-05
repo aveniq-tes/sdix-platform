@@ -162,6 +162,14 @@ def recover_stale_quarantine_scans_task(stale_minutes=15):
     return {"recovered": recover_stale_scans(stale_minutes=stale_minutes)}
 
 
+@shared_task(name="sdix.intake.recover_upload_reservations")
+def recover_stale_intake_upload_reservations_task(batch_size=100):
+    """Recover uploads whose durable storage reservation lease has expired."""
+    from .upload_reservations import recover_stale_upload_reservations
+
+    return recover_stale_upload_reservations(batch_size=batch_size)
+
+
 @shared_task(name="sdix.intake.reconcile_orphaned_artifacts")
 def reconcile_orphaned_intake_artifacts_task(batch_size=100):
     """Report or remove aged unreferenced intake objects under the safety gate."""
