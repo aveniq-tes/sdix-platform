@@ -146,6 +146,11 @@ class PrivateS3StorageTests(SimpleTestCase):
         AWS_STORAGE_BUCKET_NAME="sdix-private-test",
         AWS_S3_OBJECT_PARAMETERS={
             "ACL": "public-read",
+            "GrantFullControl": "uri=http://acs.amazonaws.com/groups/global/AllUsers",
+            "GrantRead": "uri=http://acs.amazonaws.com/groups/global/AllUsers",
+            "GrantReadACP": "uri=http://acs.amazonaws.com/groups/global/AllUsers",
+            "GrantWrite": "uri=http://acs.amazonaws.com/groups/global/AllUsers",
+            "GrantWriteACP": "uri=http://acs.amazonaws.com/groups/global/AllUsers",
             "ServerSideEncryption": "aws:kms",
             "SSEKMSKeyId": "alias/unapproved-key",
         },
@@ -165,7 +170,16 @@ class PrivateS3StorageTests(SimpleTestCase):
         self.assertFalse(storage.file_overwrite)
         self.assertIsNone(storage.custom_domain)
         parameters = storage.get_object_parameters("organizations/17/a.txt")
-        self.assertNotIn("ACL", parameters)
+        self.assertTrue(
+            {
+                "ACL",
+                "GrantFullControl",
+                "GrantRead",
+                "GrantReadACP",
+                "GrantWrite",
+                "GrantWriteACP",
+            }.isdisjoint(parameters)
+        )
         self.assertEqual(parameters, {"ServerSideEncryption": "AES256"})
         write_parameters = storage._get_write_parameters("organizations/17/a.txt")
         self.assertNotIn("ACL", write_parameters)
