@@ -126,3 +126,31 @@ class IntakeStorageReconciliationTests(SimpleTestCase):
         result = self.reconcile(limit=100000, dry_run=True)
 
         self.assertEqual(result["would_delete"], 1)
+
+
+class IntakeOrphanCleanupTaskGateTests(SimpleTestCase):
+    @patch("apps.intake.services.reconcile_orphaned_artifacts")
+    def test_task_defaults_to_dry_run(self, reconcile):
+        from .tasks import reconcile_orphaned_intake_artifacts_task
+
+        reconcile.return_value = {"deleted": 0, "dry_run": True}
+        with patch("django.conf.settings.SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED", False), patch(
+            "django.conf.settings.SDIX_INTAKE_ORPHAN_GRACE_HOURS", 48
+        ):
+            result = reconcile_orphaned_intake_artifacts_task.run()
+
+        self.assertTrue(reconcile.call_args.kwargs["dry_run"])
+        self.assertFalse(result["cleanup_enabled"])
+
+    @patch("apps.intake.services.reconcile_orphaned_artifacts")
+    def test_task_requires_explicit_enablement_for_deletion(self, reconcile):
+        from .tasks import reconcile_orphaned_intake_artifacts_task
+
+        reconcile.return_value = {"deleted": 2, "dry_run": False}
+        with patch("django.conf.settings.SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED", True), patch(
+            "django.conf.settings.SDIX_INTAKE_ORPHAN_GRACE_HOURS", 48
+        ):
+            result = reconcile_orphaned_intake_artifacts_task.run()
+
+        self.assertFalse(reconcile.call_args.kwargs["dry_run"])
+        self.assertTrue(result["cleanup_enabled"])
