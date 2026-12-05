@@ -28,6 +28,7 @@ def artifact_upload_to(instance, filename):
 
 class Artifact(models.Model):
     class State(models.TextChoices):
+        UPLOADING = "uploading", "Upload reserved"
         QUARANTINED = "quarantined", "Quarantined"
         SCANNING = "scanning", "Scanning"
         CLEAN = "clean", "Scanner cleared"
@@ -46,6 +47,8 @@ class Artifact(models.Model):
         upload_to=artifact_upload_to,
         max_length=512,
     )
+    upload_token = models.UUIDField(null=True, blank=True, editable=False)
+    upload_lease_expires_at = models.DateTimeField(null=True, blank=True, editable=False)
     original_filename = models.CharField(max_length=255)
     detected_format = models.CharField(max_length=16)
     checksum_sha256 = models.CharField(max_length=64)
@@ -66,11 +69,29 @@ class Artifact(models.Model):
                 fields=["state", "created_at"],
                 name="intake_state_created_idx",
             )
+,            models.Index(
+                fields=["state", "upload_lease_expires_at"],
+                name="intake_upload_lease_idx",
+            )
         ]
 
     def save(self, *args, **kwargs):
-        if self._state.adding and self.state != self.State.QUARANTINED:
-            raise ValidationError("New artifacts must enter private quarantine first.")
+        if self._state.adding and self.state not in {
+            self.State.QUARANTINED,
+            self.State.UPLOADING,
+        }:
+            raise ValidationError(
+                "New artifacts must enter private upload reservation or quarantine first."
+            )
+
+        if self.state == self.State.UPLOADING and (
+            not self.file.name
+            or self.upload_token is None
+            or self.upload_lease_expires_at is None
+        ):
+            raise ValidationError(
+                "Upload reservations require a storage key, fencing token, and lease."
+            )
 
         previous_state = None
         if not self._state.adding:
@@ -82,6 +103,7 @@ class Artifact(models.Model):
 
         if previous_state is not None and self.state != previous_state:
             transitions = {
+                self.State.UPLOADING: {self.State.QUARANTINED, self.State.FAILED},
                 self.State.QUARANTINED: {
                     self.State.SCANNING, self.State.REJECTED, self.State.FAILED
                 },
