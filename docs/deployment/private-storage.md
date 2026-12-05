@@ -66,6 +66,15 @@ Configure the bucket outside Django with these controls:
 7. Configure lifecycle and deletion policies deliberately; do not automatically
    expire active dataset artifacts.
 
+Configure an incomplete-multipart-upload lifecycle rule so interrupted SDK uploads
+do not accumulate indefinitely. Choose its age threshold to exceed the maximum
+expected upload duration and operational recovery window.
+
+With bucket versioning enabled, `DeleteObject` normally creates a delete marker;
+it does not permanently erase older object versions. Keep `s3:DeleteObjectVersion`
+out of the application role. Manage noncurrent-version retention through a separate,
+reviewed lifecycle and records-retention policy.
+
 ### Application role permissions (AWS S3)
 
 The runtime role should have access only to the SDIX bucket and the
