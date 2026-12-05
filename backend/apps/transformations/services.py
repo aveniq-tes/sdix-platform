@@ -553,9 +553,14 @@ def reconcile_transformation_storage_objects(*, older_than=timedelta(hours=1), l
     for candidate_id in candidate_ids:
         try:
             with transaction.atomic():
-                candidate = TransformationStorageObject.objects.select_for_update().select_related(
-                    "execution", "artifact", "execution__output_artifact"
-                ).get(pk=candidate_id)
+                # Lock only the candidate row here. Joining nullable artifact
+                # relations under SELECT FOR UPDATE makes PostgreSQL reject the
+                # query because the nullable side of an outer join cannot be
+                # locked. The execution row is locked separately immediately
+                # below, before its lifecycle state is inspected.
+                candidate = TransformationStorageObject.objects.select_for_update().get(
+                    pk=candidate_id
+                )
                 if candidate.state not in {
                     TransformationStorageObject.State.PREPARED,
                     TransformationStorageObject.State.STORED,
