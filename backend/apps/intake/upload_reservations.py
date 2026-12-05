@@ -77,6 +77,21 @@ def recover_stale_upload_reservations(*, batch_size=100, now=None):
                 ]
             )
             storage_key = artifact.file.name
+            probe_started_at = artifact.scan_details.get("upload_recovery_probe_at")
+            if not probe_started_at:
+                # An expired lease alone cannot prove that the original storage
+                # writer has stopped. Fence its database finalization, then allow
+                # a settling window before inspecting an object that may still be
+                # in the process of being written.
+                artifact.scan_details = {
+                    **artifact.scan_details,
+                    "upload_recovery_probe_at": timezone.now().isoformat(),
+                }
+                artifact.save(
+                    update_fields=["scan_details", "updated_at"]
+                )
+                result["deferred"] += 1
+                continue
 
         result["checked"] += 1
 
