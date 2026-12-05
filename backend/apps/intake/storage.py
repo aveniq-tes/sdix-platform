@@ -4,13 +4,13 @@ from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.storage import FileSystemStorage
+from storages.backends.s3 import S3Storage
 
 
 class QuarantineStorage(FileSystemStorage):
-    """Private local quarantine storage; never exposes a public URL.
+    """Private local quarantine storage for development and single-host setups.
 
-    Production deployments should replace this backend with private object
-    storage configured with encryption and tenant-scoped credentials.
+    Multi-instance deployments must use shared durable storage or the S3 backend.
     """
 
     def __init__(self, *args, **kwargs):
@@ -64,4 +64,25 @@ class QuarantineStorage(FileSystemStorage):
         raise ValueError("Quarantine objects do not have public URLs.")
 
 
-quarantine_storage = QuarantineStorage()
+class PrivateS3Storage(S3Storage):
+    """S3-compatible private object storage; public URL generation is disabled."""
+
+    def __init__(self, *args, **kwargs):
+        if not settings.AWS_STORAGE_BUCKET_NAME:
+            raise ImproperlyConfigured(
+                "SDIX_S3_BUCKET is required when S3 private storage is selected."
+            )
+        kwargs.setdefault("default_acl", None)
+        kwargs.setdefault("querystring_auth", True)
+        kwargs.setdefault("file_overwrite", False)
+        kwargs.setdefault("custom_domain", None)
+        super().__init__(*args, **kwargs)
+
+    def url(self, name):
+        raise ValueError("Quarantine objects do not have public URLs.")
+
+
+if settings.SDIX_PRIVATE_STORAGE_BACKEND == "s3":
+    quarantine_storage = PrivateS3Storage()
+else:
+    quarantine_storage = QuarantineStorage()
