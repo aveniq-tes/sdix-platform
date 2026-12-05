@@ -91,6 +91,9 @@ class IntakeStorageReconciliationTests(SimpleTestCase):
         self.assertIn(self.recent_key, self.storage.objects)
 
     def test_reference_created_before_delete_is_rechecked(self):
+        # Isolate one candidate so this test measures only the reference
+        # appearing between the initial scan and the pre-delete recheck.
+        self.storage.objects = {self.old_key: self.old}
         calls = {"count": 0}
 
         def query(**kwargs):
