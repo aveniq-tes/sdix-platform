@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import os
 import tempfile
 import uuid
@@ -217,6 +218,50 @@ class PrivateS3StorageTests(SimpleTestCase):
             {"ServerSideEncryption": "AES256"},
         )
         self.assertEqual(storage.signature_version, "s3v4")
+
+    @override_settings(
+        AWS_STORAGE_BUCKET_NAME="sdix-private-test",
+        AWS_S3_REGION_NAME="us-east-1",
+        AWS_S3_ACCESS_KEY_ID="test-access-key",
+        AWS_S3_SECRET_ACCESS_KEY="test-secret-key",
+    )
+    def test_s3_listdir_enumerates_only_the_requested_prefix(self):
+        storage = PrivateS3Storage()
+        client = storage.connection.meta.client
+        stubber = Stubber(client)
+        stubber.add_response(
+            "list_objects",
+            {
+                "IsTruncated": False,
+                "Name": "sdix-private-test",
+                "Prefix": "organizations/17/",
+                "Delimiter": "/",
+                "MaxKeys": 1000,
+                "CommonPrefixes": [
+                    {"Prefix": "organizations/17/datasets/"}
+                ],
+                "Contents": [
+                    {
+                        "Key": "organizations/17/manifest.csv",
+                        "LastModified": datetime(2025, 1, 1, tzinfo=timezone.utc),
+                        "ETag": '"private-etag"',
+                        "Size": 128,
+                        "StorageClass": "STANDARD",
+                    }
+                ],
+            },
+            {
+                "Bucket": "sdix-private-test",
+                "Delimiter": "/",
+                "Prefix": "organizations/17/",
+            },
+        )
+
+        with stubber:
+            self.assertEqual(
+                storage.listdir("organizations/17"),
+                (["datasets"], ["manifest.csv"]),
+            )
 
     @override_settings(
         AWS_STORAGE_BUCKET_NAME="sdix-private-test",
