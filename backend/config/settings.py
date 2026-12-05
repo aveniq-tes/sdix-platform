@@ -213,6 +213,18 @@ if SDIX_S3_ENCRYPTION == "aws:kms":
     AWS_S3_OBJECT_PARAMETERS["SSEKMSKeyId"] = SDIX_S3_KMS_KEY_ID
 
 SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+
+# Orphaned intake objects are only deleted when explicitly enabled. The default
+# is dry-run reporting; retain a generous grace period for interrupted uploads.
+SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED = os.getenv(
+    "SDIX_INTAKE_ORPHAN_CLEANUP_ENABLED", "false"
+).strip().lower() in {"1", "true", "yes"}
+SDIX_INTAKE_ORPHAN_GRACE_HOURS = int(
+    os.getenv("SDIX_INTAKE_ORPHAN_GRACE_HOURS", "48")
+)
+if SDIX_INTAKE_ORPHAN_GRACE_HOURS < 24:
+    raise RuntimeError("SDIX_INTAKE_ORPHAN_GRACE_HOURS cannot be shorter than 24.")
+
 DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 10
