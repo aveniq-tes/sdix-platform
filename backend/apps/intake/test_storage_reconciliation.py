@@ -126,9 +126,31 @@ class IntakeStorageReconciliationTests(SimpleTestCase):
             )
 
     def test_batch_limit_is_bounded(self):
+        self.storage.objects = {
+            f"organizations/99/datasets/1/versions/1/object-{index}.csv": self.old
+            for index in range(1005)
+        }
+        self.referenced = set()
+
         result = self.reconcile(limit=100000, dry_run=True)
 
-        self.assertEqual(result["would_delete"], 1)
+        self.assertEqual(result["scanned"], 1005)
+        self.assertEqual(result["eligible"], 1005)
+        self.assertEqual(result["would_delete"], 1000)
+
+
+class IntakeOrphanCleanupTaskGateTests(SimpleTestCase):
+    def test_scheduled_cleanup_task_is_routed_to_consumed_operations_queue(self):
+        from django.conf import settings
+
+        task_name = "sdix.intake.reconcile_orphaned_artifacts"
+        schedule = settings.CELERY_BEAT_SCHEDULE[
+            "reconcile-orphaned-intake-artifacts-every-six-hours"
+        ]
+
+        self.assertEqual(schedule["task"], task_name)
+        self.assertEqual(settings.CELERY_TASK_ROUTES[task_name]["queue"], "inspections")
+
 
 
 class IntakeOrphanCleanupTaskGateTests(SimpleTestCase):
