@@ -2,7 +2,7 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings, feat/private-object-storage]
+    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings, fix/intake-storage-integrity-rearm, fix/intake-rearm-audit-hardening, feat/private-object-storage, integration/reconcile-main-2026-12-08]
   pull_request:
     branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol]
 
@@ -32,20 +32,51 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.14'
           cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Django system check
         run: python backend/manage.py check
+      - name: Verify PostgreSQL test backend
+        run: >-
+          python backend/manage.py shell -c
+          "from django.db import connection; assert connection.vendor == 'postgresql',
+          f'Expected PostgreSQL for concurrency tests, got {connection.vendor}'"
       - name: Migration drift check
         run: python backend/manage.py makemigrations --check --dry-run
       - name: Apply migrations
         run: python backend/manage.py migrate --noinput
+      - name: Repeat concurrent re-arm regression on PostgreSQL
+        run: |
+          set -o pipefail
+          for attempt in {1..5}; do
+            log="/tmp/sdix-postgres-rearm-${attempt}.log"
+            echo "Concurrent dead-event re-arm run ${attempt}/5"
+            python backend/manage.py test apps.intake.test_scan_tasks.PostgreSQLDispatchConcurrencyTests.test_concurrent_dead_event_rearms_are_serialized -v 2 2>&1 | tee "$log"
+            if grep -Eq 'skipped=[1-9][0-9]*' "$log" || ! grep -Fq 'test_concurrent_dead_event_rearms_are_serialized' "$log"; then
+              echo '::error::The PostgreSQL dead-event re-arm regression did not execute.'
+              exit 1
+            fi
+          done
+      - name: Run PostgreSQL concurrency regressions
+        run: |
+          set -o pipefail
+          python backend/manage.py test apps.intake.test_scan_tasks.PostgreSQLDispatchConcurrencyTests -v 2 2>&1 | tee /tmp/sdix-postgres-concurrency.log
+          if grep -Eq 'skipped=[1-9][0-9]*' /tmp/sdix-postgres-concurrency.log; then
+            echo '::error::PostgreSQL concurrency tests were skipped.'
+            exit 1
+          fi
+          for test_name in test_concurrent_dispatchers_publish_a_reserved_event_once test_dispatcher_does_not_lock_the_artifact_row test_worker_rechecks_lease_after_waiting_for_outbox_lock test_concurrent_dead_event_rearms_are_serialized test_rearm_racing_with_active_scan_and_stale_recovery_is_fenced test_owner_rearm_does_not_lock_auth_user_row; do
+            if ! grep -Fq "$test_name" /tmp/sdix-postgres-concurrency.log; then
+              echo "::error::Expected PostgreSQL regression test did not execute: $test_name"
+              exit 1
+            fi
+          done
       - name: Run tests
         run: |
           set -o pipefail
-          test_targets=(config.tests config.celery_tests apps.mini_admin.tests apps.mini_admin.test_dashboard_analytics apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.intake.test_legacy_storage apps.intake.test_private_storage apps.intake.test_scanner apps.intake.test_migrations apps.intake.test_scan_tasks apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests apps.transformations.tests)
+          test_targets=(config.tests config.celery_tests apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.intake.test_legacy_storage apps.intake.test_private_storage apps.intake.test_scanner apps.intake.test_migrations apps.intake.test_scan_tasks apps.intake.test_scan_integrity apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests apps.mini_admin.tests apps.mini_admin.test_dashboard_analytics apps.intake.test_upload_reservations apps.intake.test_storage_reconciliation apps.transformations.tests)
           if [ -f backend/apps/research_activity/test_reproducibility.py ]; then test_targets+=(apps.research_activity.test_reproducibility); fi
           if [ -d backend/apps/research_execution ]; then test_targets+=(apps.research_execution.tests); fi
           python backend/manage.py test "${test_targets[@]}" -v 2 2>&1 | tee /tmp/sdix-test-output.log
@@ -53,3 +84,10 @@ jobs:
             echo '::error::Django reported no executed tests.'
             exit 1
           fi
+      - name: Verify PostgreSQL test database has no remaining sessions
+        run: >-
+          python backend/manage.py shell -c
+          "from django.db import connection; cursor = connection.cursor();
+          cursor.execute(\"SELECT count(*) FROM pg_stat_activity WHERE datname = 'test_sdix_ci'\");
+          remaining = cursor.fetchone()[0]; cursor.close();
+          assert remaining == 0, f'{remaining} sessions remain connected to test_sdix_ci'"

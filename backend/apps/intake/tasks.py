@@ -57,6 +57,8 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
 
     for event_id in event_ids:
         with transaction.atomic():
+            # Lock only the outbox row. Paths that need both rows lock
+            # event first, then artifact.
             event = (
                 ArtifactScanOutboxEvent.objects.select_for_update()
                 .filter(
@@ -64,7 +66,6 @@ def dispatch_quarantine_scan_outbox_task(batch_size=100):
                     status=ArtifactScanOutboxEvent.Status.PENDING,
                     next_attempt_at__lte=timezone.now(),
                 )
-                .select_related("artifact")
                 .first()
             )
             if event is None:

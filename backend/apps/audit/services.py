@@ -2,11 +2,38 @@ import re
 from .models import AuditEvent
 
 SAFE_METADATA_KEYS = {
-    'version_number', 'source_version_number', 'output_version_number', 'tag_count', 'status',
-    'member_role', 'changed_fields', 'reason', 'worker_attempts', 'delivery_attempts',
-    'broker_attempts', 'publication_count', 'source', 'outbox_event_id', 'migration', 'risk', 'operation',
-    'finding_count', 'evidence_count', 'records_removed', 'output_version_id',
-    'source_version_id', 'execution_id', 'rows_removed', 'approval_id',
+    'version_number',
+    'source_version_number',
+    'output_version_number',
+    'tag_count',
+    'status',
+    'member_role',
+    'changed_fields',
+    'reason',
+    'worker_attempts',
+    'delivery_attempts',
+    'broker_attempts',
+    'publication_count',
+    'source',
+    'outbox_event_id',
+    'migration',
+    'risk',
+    'operation',
+    'finding_count',
+    'evidence_count',
+    'records_removed',
+    'output_version_id',
+    'source_version_id',
+    'execution_id',
+    'rows_removed',
+    'approval_id',
+    'operator',
+    'previous_broker_attempts',
+    'previous_delivery_attempts',
+    'previous_worker_attempts',
+    'previous_last_error',
+    'ticket',
+    'service_identity',
 }
 
 def _safe_metadata(data):
@@ -17,7 +44,11 @@ def _safe_metadata(data):
         if key == 'changed_fields' and isinstance(value, (list, tuple)):
             safe[key] = [str(item)[:64] for item in value[:20] if isinstance(item, str)]
         elif isinstance(value, (str, int, float, bool)) or value is None:
-            safe[key] = str(value)[:120] if isinstance(value, str) else value
+            if isinstance(value, str):
+                max_length = 240 if key == 'previous_last_error' else 120
+                safe[key] = value[:max_length]
+            else:
+                safe[key] = value
     return safe
 
 def record_event(*, organization, actor, event_type, target_type, target_id, request=None, metadata=None):
