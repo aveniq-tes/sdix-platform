@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 from rest_framework import generics, permissions
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
@@ -99,6 +100,46 @@ def get_dataset(request, dataset_id):
         raise NotFound("Dataset not found.")
 
     return dataset
+
+
+def authorize_policy_check_request(request, dataset, action):
+    """
+    Prevent unrelated authenticated users from creating policy decisions
+    and audit events against another tenant's dataset.
+
+    Active members of the dataset-owning organisation may evaluate policy.
+    External users may evaluate grant-controlled actions only when they are
+    the direct user subject of a grant for that dataset/action or an active
+    member of an organisation named as a grantee on such a grant.
+    API keys remain tenant-bound.
+    """
+    membership = Membership.objects.filter(
+        organization=dataset.organization,
+        user=request.user,
+        is_active=True,
+    ).first()
+
+    if membership:
+        return
+
+    if isinstance(request.auth, APIKey):
+        # API keys are organization credentials, not external subject credentials.
+        raise NotFound("Dataset not found.")
+
+    grant_subject = AccessGrant.objects.filter(
+        organization=dataset.organization,
+        dataset=dataset,
+        action=action,
+    ).filter(
+        Q(subject_user=request.user)
+        | Q(
+            subject_organization__memberships__user=request.user,
+            subject_organization__memberships__is_active=True,
+        )
+    ).distinct().exists()
+
+    if not grant_subject:
+        raise NotFound("Dataset not found.")
 
 
 class OrganizationGrantListCreateView(generics.ListCreateAPIView):
@@ -212,6 +253,12 @@ class DatasetPolicyCheckView(generics.GenericAPIView):
             context={"dataset": dataset},
         )
         serializer.is_valid(raise_exception=True)
+
+        authorize_policy_check_request(
+            request,
+            dataset,
+            serializer.validated_data["action"],
+        )
 
         decision = evaluate_access(
             actor=request.user,

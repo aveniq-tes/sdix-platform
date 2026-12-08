@@ -1766,3 +1766,119 @@ class PolicyGrantScopeSerializationConcurrencyTests(TransactionTestCase):
             ).count(),
             1,
         )
+
+
+class PolicyCheckTenantAuthorizationTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="policy-check-owner",
+            password="Strong-password-123",
+        )
+        self.direct_grantee = User.objects.create_user(
+            username="policy-check-direct-grantee",
+            password="Strong-password-123",
+        )
+        self.organization_grantee = User.objects.create_user(
+            username="policy-check-org-grantee",
+            password="Strong-password-123",
+        )
+        self.outsider = User.objects.create_user(
+            username="policy-check-outsider",
+            password="Strong-password-123",
+        )
+
+        self.organization = Organization.objects.create(
+            name="Policy check owner",
+            slug="policy-check-owner",
+        )
+        self.grantee_organization = Organization.objects.create(
+            name="Policy check grantee",
+            slug="policy-check-grantee",
+        )
+        self.outsider_organization = Organization.objects.create(
+            name="Policy check unrelated",
+            slug="policy-check-unrelated",
+        )
+
+        Membership.objects.create(
+            organization=self.organization,
+            user=self.owner,
+            role=Membership.Role.OWNER,
+        )
+        Membership.objects.create(
+            organization=self.grantee_organization,
+            user=self.direct_grantee,
+            role=Membership.Role.MEMBER,
+        )
+        Membership.objects.create(
+            organization=self.grantee_organization,
+            user=self.organization_grantee,
+            role=Membership.Role.MEMBER,
+        )
+        Membership.objects.create(
+            organization=self.outsider_organization,
+            user=self.outsider,
+            role=Membership.Role.MEMBER,
+        )
+
+        self.dataset = Dataset.objects.create(
+            organization=self.organization,
+            name="Policy check protected dataset",
+            created_by=self.owner,
+        )
+        self.client = APIClient()
+
+    def check_policy(self, user):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            f"/api/v1/datasets/{self.dataset.pk}/policy-checks/",
+            {"action": "model.train", "purpose": "model_training"},
+            format="json",
+        )
+
+    def test_unrelated_authenticated_user_cannot_create_foreign_decision_or_audit(self):
+        decisions_before = PolicyDecision.objects.count()
+        audit_before = AuditEvent.objects.count()
+
+        response = self.check_policy(self.outsider)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(PolicyDecision.objects.count(), decisions_before)
+        self.assertEqual(AuditEvent.objects.count(), audit_before)
+
+    def test_direct_user_grantee_can_evaluate_its_grant_without_tenant_membership(self):
+        create_grant(
+            organization=self.organization,
+            actor=self.owner,
+            dataset=self.dataset,
+            subject_user=self.direct_grantee,
+            action="model.train",
+            purpose="model_training",
+            basis="Direct external subject grant",
+        )
+        decisions_before = PolicyDecision.objects.count()
+
+        response = self.check_policy(self.direct_grantee)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["allowed"])
+        self.assertEqual(PolicyDecision.objects.count(), decisions_before + 1)
+
+    def test_active_member_of_grantee_organization_can_evaluate_its_grant(self):
+        create_grant(
+            organization=self.organization,
+            actor=self.owner,
+            dataset=self.dataset,
+            subject_organization=self.grantee_organization,
+            action="model.train",
+            purpose="model_training",
+            basis="External organization grant",
+        )
+        decisions_before = PolicyDecision.objects.count()
+
+        response = self.check_policy(self.organization_grantee)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["allowed"])
+        self.assertEqual(PolicyDecision.objects.count(), decisions_before + 1)
+

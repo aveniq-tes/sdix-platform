@@ -37,6 +37,15 @@ Grant and approval/revocation events are append-only. Effective state is derived
 7. Every real decision is recorded with policy version, subject, resource/version, action, purpose, result, reason code, explanation, matching grant reference if any, and request/task correlation.
 8. Policy decisions must be checked at execution time, not only when a task is queued.
 
+## Policy-check endpoint authorization
+
+- Active members of the dataset-owning organisation may evaluate policy for that dataset.
+- External users may evaluate grant-controlled actions only when they are the direct user subject of a grant for that dataset/action or an active member of an organisation named as a grantee on such a grant.
+- Unrelated authenticated users receive a not-found response before a policy decision or audit event is written. This prevents cross-tenant decision/audit pollution and reduces dataset-existence disclosure.
+- API keys remain bound to their issuing organisation and cannot use the policy-check endpoint to evaluate another organisation's dataset. The API-key user must also have an active membership in the dataset-owning organisation.
+- External subject access to this endpoint is not data access; protected operations must independently enforce authorization at execution time.
+
+
 ## Explainability and simulation
 
 Policy responses use stable reason codes plus a human-readable explanation. The policy simulator is an administrative preview, not an authorization decision and not a substitute for the execution-time check.
