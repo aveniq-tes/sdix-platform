@@ -6,6 +6,7 @@ SDIX is not production-ready solely because Django starts. Production must use m
 
 - `DJANGO_DEBUG=false`
 - A generated, high-entropy `DJANGO_SECRET_KEY` stored in the provider's secret manager; never reuse development secrets.
+- Independently generated `DJANGO_ADMIN_PATH` and `MINI_ADMIN_PATH` values stored in the secret manager; path concealment is never a substitute for authorization.
 - Explicit `DJANGO_ALLOWED_HOSTS` (hostnames only, no wildcard).
 - `DJANGO_CSRF_TRUSTED_ORIGINS` with full HTTPS origins for any trusted browser frontends.
 - `DATABASE_URL` for PostgreSQL with provider-supported TLS.
@@ -24,6 +25,26 @@ Verify the provider's proxy behavior before enabling redirect/header settings. A
 ## Cookies and browser security
 
 Outside DEBUG, session and CSRF cookies are marked Secure; session cookies are HttpOnly; SameSite is Lax. HSTS defaults to one year in production. Do not enable HSTS subdomains or preload until every relevant subdomain is HTTPS-ready and the domain owner intentionally accepts the long-lived policy.
+
+## Administrative access and URL rotation
+
+Both admin paths must be configured independently on every application worker.
+Use the management commands documented in `docs/security/mini-admin.md` to
+generate them, and deliver current URLs only to authorized operators through a
+secure channel. Never add them to public navigation, API output, source control
+or frontend bundles.
+
+For rotation, deploy the new current path alongside the old value in its
+matching `*_PREVIOUS_PATH` setting. Verify authorized access at the new URL,
+distribute it securely, then remove the previous alias and redeploy. The aliases
+are intentionally temporary; do not keep the old predictable `/admin/` or
+`/mini-admin/` routes enabled after the migration window.
+
+Django Admin login attempts use shared-cache throttling and its sessions have
+idle and absolute expiry. Both panels continue to rely on their configured
+authentication and permission systems. MFA is not enforced by this application;
+enforce it at the identity provider or implement a supported MFA integration
+before production exposure.
 
 ## Host/origin configuration
 

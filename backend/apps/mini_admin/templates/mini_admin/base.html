@@ -7,6 +7,7 @@
   <meta name="robots" content="noindex, nofollow">
   <title>{% block title %}Mini Admin{% endblock %} &middot; SDIX</title>
   <link rel="stylesheet" href="{% static 'mini_admin/app.css' %}">
+  <link rel="stylesheet" href="{% static 'sdix_admin/admin-analytics.css' %}">
 </head>
 <body>
   <div class="layout">
@@ -17,6 +18,7 @@
       </a>
       <nav class="nav" aria-label="Mini admin sections">
         <a href="{% url 'mini_admin:dashboard' %}" class="nav-link{% if active_section == 'overview' %} is-active{% endif %}">Overview</a>
+        {% if is_manager %}<a href="{% url 'mini_admin:analytics' %}" class="nav-link{% if active_section == 'analytics' %} is-active{% endif %}">Analytics &amp; Intelligence</a>{% endif %}
         <a href="{% url 'mini_admin:users' %}" class="nav-link{% if active_section == 'users' %} is-active{% endif %}">Users</a>
         <a href="{% url 'mini_admin:organizations' %}" class="nav-link{% if active_section == 'organizations' %} is-active{% endif %}">Organizations</a>
         <a href="{% url 'mini_admin:activity' %}" class="nav-link{% if active_section == 'activity' %} is-active{% endif %}">Activity</a>
@@ -58,5 +60,6 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+<script src="{% static 'sdix_admin/admin-interactions.js' %}" defer></script>
 </body>
 </html>

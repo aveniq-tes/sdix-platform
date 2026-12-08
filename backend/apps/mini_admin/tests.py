@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core import serializers, signing
@@ -22,7 +22,11 @@ from django.test import (
 from django.test.client import RequestFactory
 from django.urls import reverse
 
-from config.admin_path import admin_url_path, resolve_admin_path
+from config.admin_path import (
+    admin_url_path,
+    resolve_admin_path,
+    validate_admin_paths,
+)
 from config.mini_admin_config import resolve_google_oauth_config
 
 from .audit import record_mini_admin_event
@@ -31,6 +35,7 @@ from .constants import (
     FULL_DJANGO_ADMIN_GROUP,
     MINI_ADMIN_ACCESS_GROUP,
     MINI_ADMIN_COOKIE_NAME,
+    MINI_ADMIN_COOKIE_PATH,
     MINI_ADMIN_COOKIE_SALT,
     MINI_ADMIN_MANAGER_GROUP,
 )
@@ -71,6 +76,40 @@ class AdminPathConfigTests(SimpleTestCase):
         self.assertEqual(first, second)
         self.assertTrue(first.startswith("dev-admin-"))
 
+    def test_development_admin_paths_are_independent(self):
+        django_path = resolve_admin_path(
+            "", debug=True, secret_key="same-key"
+        )
+        mini_path = resolve_admin_path(
+            "",
+            debug=True,
+            secret_key="same-key:mini-admin",
+            setting_name="MINI_ADMIN_PATH",
+            development_prefix="dev-mini-admin",
+        )
+        self.assertNotEqual(django_path, mini_path)
+        self.assertTrue(mini_path.startswith("dev-mini-admin-"))
+
+    def test_previous_path_can_be_empty(self):
+        self.assertEqual(
+            resolve_admin_path(
+                "",
+                debug=False,
+                secret_key="x",
+                setting_name="MINI_ADMIN_PREVIOUS_PATH",
+                allow_empty=True,
+            ),
+            "",
+        )
+
+    def test_duplicate_admin_paths_are_rejected_without_echoing_them(self):
+        secret_path = "sdix-abcdefghijklmnop"
+        with self.assertRaisesRegex(
+            ImproperlyConfigured, "must be unique"
+        ) as ctx:
+            validate_admin_paths(secret_path, "sdix-otherabcdefghijkl", secret_path)
+        self.assertNotIn(secret_path, str(ctx.exception))
+
     def test_empty_path_rejected_outside_debug(self):
         with self.assertRaises(ImproperlyConfigured):
             resolve_admin_path("", debug=False, secret_key="x")
@@ -78,6 +117,30 @@ class AdminPathConfigTests(SimpleTestCase):
     def test_reserved_path_rejected(self):
         with self.assertRaises(ImproperlyConfigured):
             resolve_admin_path("mini-admin", debug=False, secret_key="x")
+
+    def test_legacy_path_is_allowed_only_as_an_explicit_rotation_alias(self):
+        self.assertEqual(
+            resolve_admin_path(
+                "mini-admin",
+                debug=False,
+                secret_key="x",
+                setting_name="MINI_ADMIN_PREVIOUS_PATH",
+                allow_legacy_alias=True,
+            ),
+            "mini-admin",
+        )
+
+    def test_mini_admin_path_generator_emits_a_valid_random_path(self):
+        from io import StringIO
+
+        output = StringIO()
+        call_command("generate_mini_admin_path", stdout=output)
+        generated = output.getvalue().strip()
+
+        self.assertTrue(generated.startswith("sdix-mini-"))
+        self.assertEqual(
+            resolve_admin_path(generated, debug=False, secret_key="x"), generated
+        )
 
     def test_short_path_rejected(self):
         with self.assertRaises(ImproperlyConfigured):
@@ -101,6 +164,17 @@ class AdminUrlTests(TestCase):
         self.assertEqual(self.client.get("/admin/").status_code, 404)
         self.assertEqual(self.client.get("/admin/login/").status_code, 404)
 
+    def test_default_mini_admin_prefix_is_gone(self):
+        self.assertEqual(self.client.get("/mini-admin/").status_code, 404)
+
+    def test_mini_admin_is_mounted_at_its_configured_path(self):
+        self.assertEqual(
+            reverse("mini_admin:dashboard"), f"/{settings.MINI_ADMIN_PATH}/"
+        )
+        response = self.client.get(reverse("mini_admin:dashboard"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("mini_admin:login"), response.url)
+
     def test_admin_is_mounted_at_configured_path(self):
         self.assertEqual(
             reverse("admin:index"), f"/{settings.DJANGO_ADMIN_PATH}/"
@@ -112,15 +186,103 @@ class AdminUrlTests(TestCase):
     def test_admin_login_page_loads_at_custom_path(self):
         response = self.client.get(reverse("admin:login"))
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "unfold/css/styles.css")
+        self.assertContains(response, "sdix_admin/admin-animations.css")
+        self.assertContains(response, "SDIX")
+
+    def test_unfold_theme_does_not_bypass_admin_permissions(self):
+        user = User.objects.create_user(
+            username="theme-staff",
+            password=PASSWORD,
+            is_staff=True,
+        )
+        changelist_url = reverse("admin:organizations_organization_changelist")
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 200)
+        self.assertEqual(self.client.get(changelist_url).status_code, 403)
+
+        user.user_permissions.add(
+            Permission.objects.get(codename="view_organization")
+        )
+        response = self.client.get(changelist_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "unfold")
+
+
+class DjangoAdminSecurityTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    @override_settings(
+        DJANGO_ADMIN_LOGIN_MAX_ATTEMPTS=2,
+        DJANGO_ADMIN_LOGIN_LOCKOUT_SECONDS=60,
+    )
+    def test_repeated_invalid_logins_are_throttled(self):
+        login_url = reverse("admin:login")
+        for _ in range(2):
+            self.assertEqual(
+                self.client.post(
+                    login_url, {"username": "unknown", "password": "wrong"}
+                ).status_code,
+                200,
+            )
+
+        response = self.client.post(
+            login_url, {"username": "unknown", "password": "wrong"}
+        )
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn(settings.DJANGO_ADMIN_PATH, response.content.decode())
+
+    @override_settings(DJANGO_ADMIN_SESSION_IDLE_SECONDS=10)
+    def test_idle_admin_session_is_logged_out(self):
+        staff = User.objects.create_user(
+            username="idle-staff",
+            password=PASSWORD,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(staff)
+        session = self.client.session
+        session["_sdix_admin_session_started_at"] = int(time.time()) - 20
+        session["_sdix_admin_session_last_activity"] = int(time.time()) - 11
+        session.save()
+
+        response = self.client.get(reverse("admin:index"))
+        self.assertRedirects(
+            response, reverse("admin:login"), fetch_redirect_response=False
+        )
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    @override_settings(DJANGO_ADMIN_SESSION_ABSOLUTE_SECONDS=10)
+    def test_absolute_admin_session_expiration_is_enforced(self):
+        staff = User.objects.create_user(
+            username="absolute-staff",
+            password=PASSWORD,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(staff)
+        session = self.client.session
+        session["_sdix_admin_session_started_at"] = int(time.time()) - 11
+        session["_sdix_admin_session_last_activity"] = int(time.time())
+        session.save()
+
+        response = self.client.get(reverse("admin:index"))
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("_auth_user_id", self.client.session)
 
 
 class GoogleOAuthConfigTests(SimpleTestCase):
     def _resolve(self, **overrides):
         params = {
             "debug": True,
+            "mini_admin_path": settings.MINI_ADMIN_PATH,
             "client_id": "client-id",
             "client_secret": "client-secret",
-            "redirect_uri": "http://localhost:8000/mini-admin/auth/google/callback/",
+            "redirect_uri": (
+                f"http://localhost:8000/{settings.MINI_ADMIN_PATH}/"
+                "auth/google/callback/"
+            ),
             "enabled_raw": "",
             "allowed_domains_raw": "",
             "timeout_raw": "10",
@@ -155,7 +317,10 @@ class GoogleOAuthConfigTests(SimpleTestCase):
         with self.assertRaises(ImproperlyConfigured):
             self._resolve(
                 debug=False,
-                redirect_uri="http://app.example.com/mini-admin/auth/google/callback/",
+                redirect_uri=(
+                    f"http://app.example.com/{settings.MINI_ADMIN_PATH}/"
+                    "auth/google/callback/"
+                ),
             )
 
     def test_allowed_domains_are_normalized(self):
@@ -215,7 +380,8 @@ class LoginTests(MiniAdminTestCase):
         self.assertEqual(response.url, reverse("mini_admin:dashboard"))
         self.assertIn(MINI_ADMIN_COOKIE_NAME, response.cookies)
         self.assertEqual(
-            response.cookies[MINI_ADMIN_COOKIE_NAME]["path"], "/mini-admin/"
+            response.cookies[MINI_ADMIN_COOKIE_NAME]["path"],
+            MINI_ADMIN_COOKIE_PATH,
         )
         self.assertEqual(
             self.client.get(reverse("mini_admin:dashboard")).status_code, 200
@@ -241,7 +407,7 @@ class LoginTests(MiniAdminTestCase):
             {"identifier": "alice", "password": PASSWORD},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "does not have mini admin access")
+        self.assertContains(response, "Invalid username or password")
         self.assertNotIn(MINI_ADMIN_COOKIE_NAME, response.cookies)
         self.assertTrue(
             MiniAdminAuditLog.objects.filter(
@@ -332,7 +498,7 @@ class CookieSecurityTests(MiniAdminTestCase):
         cookie = response.cookies[MINI_ADMIN_COOKIE_NAME]
         self.assertTrue(cookie["httponly"])
         self.assertEqual(cookie["samesite"], "Lax")
-        self.assertEqual(cookie["path"], "/mini-admin/")
+        self.assertEqual(cookie["path"], MINI_ADMIN_COOKIE_PATH)
 
     def test_tampered_cookie_is_rejected(self):
         self.client.cookies[MINI_ADMIN_COOKIE_NAME] = "tampered-value"
@@ -804,7 +970,7 @@ class IdentityModelTests(MiniAdminTestCase):
 
 GOOGLE_CLIENT_ID = "test-client-id"
 GOOGLE_REDIRECT_URI = (
-    "http://localhost:8000/mini-admin/auth/google/callback/"
+    f"http://localhost:8000/{settings.MINI_ADMIN_PATH}/auth/google/callback/"
 )
 GOOGLE_SETTINGS = {
     "MINI_ADMIN_GOOGLE_ENABLED": True,

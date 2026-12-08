@@ -1,0 +1,338 @@
+/*
+ * SDIX motion layer for Django Admin (Unfold).
+ *
+ * The animations are decorative only. They do not change layout, focus order,
+ * authentication, permissions or form behavior. Everything is disabled when
+ * the visitor prefers reduced motion.
+ */
+
+@keyframes sdix-admin-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sdix-admin-slide-left {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes sdix-admin-drop {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes sdix-admin-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes sdix-admin-pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes sdix-admin-sheen {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+
+/* Page frame */
+#page {
+  animation: sdix-admin-fade 0.3s ease-out both;
+}
+
+#nav-sidebar {
+  animation: sdix-admin-slide-left 0.45s cubic-bezier(0.22, 0.8, 0.35, 1) both;
+}
+
+#main > .bg-white.border-b {
+  position: relative;
+  animation: sdix-admin-drop 0.4s cubic-bezier(0.22, 0.8, 0.35, 1) both;
+}
+
+#main > .bg-white.border-b::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #2563eb, #93c5fd, #2563eb);
+  background-size: 200% 100%;
+  opacity: 0.65;
+  animation: sdix-admin-sheen 7s linear infinite;
+}
+
+/* Content: opacity only, so fixed action bars keep the viewport as their
+ * containing block. */
+#content {
+  animation: sdix-admin-fade 0.45s ease-out 0.05s both;
+}
+
+/* Dashboard application cards */
+#content .module {
+  animation: sdix-admin-rise 0.45s cubic-bezier(0.22, 0.8, 0.35, 1) both;
+}
+
+#content .module:nth-child(1) { animation-delay: 0.06s; }
+#content .module:nth-child(2) { animation-delay: 0.1s; }
+#content .module:nth-child(3) { animation-delay: 0.14s; }
+#content .module:nth-child(4) { animation-delay: 0.18s; }
+#content .module:nth-child(5) { animation-delay: 0.22s; }
+#content .module:nth-child(6) { animation-delay: 0.26s; }
+#content .module:nth-child(7) { animation-delay: 0.3s; }
+#content .module:nth-child(8) { animation-delay: 0.34s; }
+#content .module:nth-child(n + 9) { animation-delay: 0.38s; }
+
+/* Sidebar navigation */
+#nav-sidebar a {
+  transition: color 0.18s ease, background-color 0.18s ease,
+    transform 0.18s ease;
+}
+
+#nav-sidebar-apps li a:hover {
+  transform: translateX(2px);
+}
+
+#nav-sidebar-apps li a:active {
+  transform: translateX(1px);
+}
+
+#nav-sidebar .module h2 a {
+  transition: color 0.18s ease;
+}
+
+/* Changelists */
+#result_list tbody tr.data-row {
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+#result_list tbody tr.data-row:hover {
+  background-color: rgba(37, 99, 235, 0.05);
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.dark #result_list tbody tr.data-row:hover {
+  background-color: rgba(96, 165, 250, 0.09);
+  box-shadow: inset 3px 0 0 #60a5fa;
+}
+
+/* Buttons and primary calls to action */
+#main button,
+#main input[type="submit"],
+#main input[type="button"],
+#content a[class~="bg-primary-600"] {
+  transition: background-color 0.16s ease, color 0.16s ease,
+    border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease,
+    opacity 0.16s ease;
+}
+
+#main button[name^="_"]:hover,
+#main button[name^="_"]:focus-visible,
+#main input[type="submit"]:hover,
+#main input[type="submit"]:focus-visible,
+#content a[class~="bg-primary-600"]:hover,
+#content a[class~="bg-primary-600"]:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(17, 24, 39, 0.14);
+}
+
+#main button[name^="_"]:active,
+#main input[type="submit"]:active,
+#content a[class~="bg-primary-600"]:active {
+  transform: translateY(0) scale(0.99);
+  box-shadow: none;
+}
+
+/* Form controls */
+#content input:not([type="checkbox"]):not([type="radio"]),
+#content select,
+#content textarea,
+#login-form input {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease,
+    background-color 0.18s ease;
+}
+
+#content input:not([type="checkbox"]):not([type="radio"]):focus,
+#content select:focus,
+#content textarea:focus,
+#login-form input:focus {
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+/* Modals */
+#modal-overlay {
+  animation: sdix-admin-fade 0.18s ease-out both;
+}
+
+#modal-content {
+  animation: sdix-admin-pop 0.2s ease-out both;
+}
+
+/* Login */
+body.login #page > div > div {
+  animation: sdix-admin-pop 0.5s cubic-bezier(0.22, 0.8, 0.35, 1) both;
+}
+
+body.login h1 {
+  animation: sdix-admin-rise 0.45s cubic-bezier(0.22, 0.8, 0.35, 1) 0.04s both;
+}
+
+body.login #login-form .form-field {
+  animation: sdix-admin-rise 0.4s cubic-bezier(0.22, 0.8, 0.35, 1) both;
+}
+
+body.login #login-form .form-field:nth-of-type(1) { animation-delay: 0.1s; }
+body.login #login-form .form-field:nth-of-type(2) { animation-delay: 0.16s; }
+body.login #login-form .form-field:nth-of-type(n + 3) { animation-delay: 0.22s; }
+
+body.login #login-form button[type="submit"] {
+  animation: sdix-admin-rise 0.4s cubic-bezier(0.22, 0.8, 0.35, 1) 0.24s both;
+}
+
+/* SDIX dashboard and accessible server-rendered charts */
+.sdix-dashboard {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 1440px;
+}
+
+.sdix-section-title,
+.sdix-panel-heading h2 {
+  color: #172033;
+  font-size: 1.15rem;
+  font-weight: 650;
+  margin: 0;
+}
+
+.sdix-filter {
+  align-items: end;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+  padding: 1rem;
+}
+
+.sdix-filter div { display: grid; gap: 0.35rem; }
+.sdix-filter label { color: #4b5563; font-size: 0.8rem; font-weight: 600; }
+.sdix-filter input {
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 0.45rem;
+  color: #111827;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.65rem;
+}
+.sdix-filter button {
+  align-items: center;
+  background: #2563eb;
+  border: 0;
+  border-radius: 0.45rem;
+  color: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 0.55rem;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  transition: background-color 0.16s ease, transform 0.16s ease;
+}
+.sdix-filter button:hover { background: #1d4ed8; transform: translateY(-1px); }
+.sdix-filter button:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+.sdix-filter button:disabled { cursor: progress; opacity: 0.72; }
+
+.sdix-stat-grid {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+.sdix-stat-card {
+  animation: sdix-admin-rise 0.4s ease-out both;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.05);
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+.sdix-stat-card:hover { border-color: #bfdbfe; box-shadow: 0 8px 20px rgba(17, 24, 39, 0.08); transform: translateY(-2px); }
+.sdix-stat-card p { color: #6b7280; font-size: 0.75rem; font-weight: 650; letter-spacing: 0.055em; margin: 0 0 0.4rem; text-transform: uppercase; }
+.sdix-stat-card strong { color: #111827; display: block; font-size: 1.65rem; line-height: 1.15; }
+.sdix-stat-card small { color: #6b7280; display: block; margin-top: 0.35rem; }
+
+.sdix-panel {
+  animation: sdix-admin-fade 0.4s ease-out both;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.05);
+  min-width: 0;
+  padding: 1.1rem;
+}
+.sdix-panel-heading { align-items: start; display: flex; justify-content: space-between; margin-bottom: 0.9rem; }
+.sdix-panel-heading p { color: #6b7280; font-size: 0.82rem; margin: 0.25rem 0 0; }
+.sdix-chart-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.sdix-chart-card { border: 1px solid #eef0f4; border-radius: 0.6rem; margin: 0; min-width: 0; padding: 0.75rem; }
+.sdix-chart-card figcaption { color: #374151; display: flex; font-size: 0.82rem; font-weight: 600; justify-content: space-between; }
+.sdix-chart-card figcaption span { color: #111827; font-variant-numeric: tabular-nums; }
+.sdix-chart-card svg { display: block; height: 110px; margin-top: 0.45rem; overflow: visible; width: 100%; }
+.sdix-line { fill: none; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.sdix-blue { stroke: #2563eb; }
+.sdix-green { stroke: #059669; }
+.sdix-purple { stroke: #7c3aed; }
+.sdix-amber { stroke: #d97706; }
+.sdix-dot { stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.sdix-blue-fill { fill: #2563eb; }
+.sdix-green-fill { fill: #059669; }
+.sdix-purple-fill { fill: #7c3aed; }
+.sdix-amber-fill { fill: #d97706; }
+.sdix-empty, .sdix-notice { color: #6b7280; margin: 0; padding: 0.8rem 0; }
+.sdix-alert { background: #fef2f2; border: 1px solid #fecaca; border-radius: 0.55rem; color: #991b1b; padding: 0.75rem 1rem; }
+.sdix-table-wrap { overflow-x: auto; }
+.sdix-table { border-collapse: collapse; min-width: 540px; text-align: left; width: 100%; }
+.sdix-table th, .sdix-table td { border-bottom: 1px solid #eef0f4; padding: 0.65rem; vertical-align: top; }
+.sdix-table th { color: #6b7280; font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.sdix-app-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.sdix-app-card { border: 1px solid #eef0f4; border-radius: 0.6rem; min-width: 0; padding: 0.8rem; }
+.sdix-app-card h3 { color: #374151; font-size: 0.9rem; font-weight: 650; margin: 0 0 0.45rem; }
+.sdix-app-card ul { list-style: none; margin: 0; padding: 0; }
+.sdix-app-card li { align-items: baseline; border-top: 1px solid #f3f4f6; display: flex; gap: 0.5rem; justify-content: space-between; padding: 0.45rem 0; }
+.sdix-add-link { color: #6b7280; font-size: 0.75rem; }
+.sdix-spinner,
+.button-spinner {
+  animation: sdix-admin-spin 0.8s linear infinite;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  display: inline-block;
+  height: 1rem;
+  width: 1rem;
+}
+.sdix-spinner[hidden], .button-spinner[hidden] { display: none; }
+@keyframes sdix-admin-spin { to { transform: rotate(360deg); } }
+
+body.login #login-form button[type="submit"].is-loading,
+.sdix-filter button.is-loading { cursor: progress; opacity: 0.8; }
+
+@media (max-width: 700px) {
+  .sdix-filter { align-items: stretch; flex-direction: column; }
+  .sdix-filter input, .sdix-filter button { width: 100%; }
+  .sdix-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sdix-chart-grid, .sdix-app-grid { grid-template-columns: 1fr; }
+  .sdix-panel { padding: 0.85rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

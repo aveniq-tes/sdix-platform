@@ -1,10 +1,11 @@
 from django.contrib import admin
+from unfold.admin import ModelAdmin
 
 from .models import MiniAdminAuditLog, MiniAdminIdentity
 
 
 @admin.register(MiniAdminIdentity)
-class MiniAdminIdentityAdmin(admin.ModelAdmin):
+class MiniAdminIdentityAdmin(ModelAdmin):
     list_display = ("email", "user", "created_at", "updated_at")
     search_fields = ("email", "user__username")
     readonly_fields = ("created_at", "updated_at")
@@ -12,7 +13,7 @@ class MiniAdminIdentityAdmin(admin.ModelAdmin):
 
 
 @admin.register(MiniAdminAuditLog)
-class MiniAdminAuditLogAdmin(admin.ModelAdmin):
+class MiniAdminAuditLogAdmin(ModelAdmin):
     list_display = ("created_at", "event_type", "actor", "target_type", "target_id", "ip_address")
     list_filter = ("event_type", "target_type")
     search_fields = ("actor__username", "target_id")

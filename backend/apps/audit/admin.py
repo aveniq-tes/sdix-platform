@@ -1,8 +1,10 @@
 from django.contrib import admin
+from unfold.admin import ModelAdmin
+
 from .models import AuditEvent
 
 @admin.register(AuditEvent)
-class AuditEventAdmin(admin.ModelAdmin):
+class AuditEventAdmin(ModelAdmin):
     list_display = ('created_at','event_type','organization','actor','target_type','target_id')
     list_filter = ('event_type','created_at')
     search_fields = ('target_id','actor__username','organization__name','correlation_id')

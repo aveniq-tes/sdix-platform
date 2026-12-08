@@ -5,7 +5,6 @@ from urllib.parse import urlparse
 
 from django.core.exceptions import ImproperlyConfigured
 
-_GOOGLE_CALLBACK_PATH = "/mini-admin/auth/google/callback/"
 _DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
 )
@@ -35,7 +34,7 @@ def _parse_allowed_domains(raw_value):
     return tuple(dict.fromkeys(domains))
 
 
-def _validate_redirect_uri(redirect_uri, *, debug):
+def _validate_redirect_uri(redirect_uri, *, debug, callback_path):
     parsed = urlparse(redirect_uri)
     if (
         parsed.scheme not in {"http", "https"}
@@ -44,11 +43,11 @@ def _validate_redirect_uri(redirect_uri, *, debug):
         or parsed.password
         or parsed.query
         or parsed.fragment
-        or parsed.path != _GOOGLE_CALLBACK_PATH
+        or parsed.path != callback_path
     ):
         raise ImproperlyConfigured(
-            "GOOGLE_OAUTH_REDIRECT_URI must be an absolute URL ending at "
-            f"{_GOOGLE_CALLBACK_PATH} with no query string or fragment."
+            "GOOGLE_OAUTH_REDIRECT_URI must match the configured Mini Admin "
+            "OAuth callback URL, with no query string or fragment."
         )
 
     if parsed.scheme != "https":
@@ -64,6 +63,7 @@ def _validate_redirect_uri(redirect_uri, *, debug):
 def resolve_google_oauth_config(
     *,
     debug,
+    mini_admin_path,
     client_id,
     client_secret,
     redirect_uri,
@@ -101,7 +101,11 @@ def resolve_google_oauth_config(
         )
 
     if enabled and redirect_uri:
-        redirect_uri = _validate_redirect_uri(redirect_uri, debug=debug)
+        redirect_uri = _validate_redirect_uri(
+            redirect_uri,
+            debug=debug,
+            callback_path=f"/{mini_admin_path}/auth/google/callback/",
+        )
 
     return {
         "enabled": enabled,

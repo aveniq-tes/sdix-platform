@@ -1,4 +1,4 @@
-"""Validation helpers for the configurable, non-default Django Admin path.
+"""Validation helpers for independently configurable administrative paths.
 
 The admin path is an additional layer of obscurity, not authentication. Django
 Admin continues to enforce staff status, permissions, CSRF and session checks.
@@ -37,7 +37,7 @@ RESERVED_ADMIN_PATH_SEGMENTS = frozenset(
 _ADMIN_PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._~-]{15,127}$")
 
 
-def derive_development_admin_path(secret_key):
+def derive_development_admin_path(secret_key, *, development_prefix="dev-admin"):
     """Return a stable dev-only admin path derived from SECRET_KEY.
 
     This avoids a new random path on every restart while keeping the path out of
@@ -46,11 +46,26 @@ def derive_development_admin_path(secret_key):
     """
 
     digest = hashlib.sha256((secret_key or "").encode("utf-8")).hexdigest()
-    return f"dev-admin-{digest[:24]}"
+    return f"{development_prefix}-{digest[:24]}"
 
 
-def resolve_admin_path(raw_value, *, debug, secret_key):
-    """Normalize and validate DJANGO_ADMIN_PATH.
+def validate_admin_paths(*paths):
+    configured_paths = [path for path in paths if path]
+    if len(configured_paths) != len(set(configured_paths)):
+        raise ImproperlyConfigured("Configured administrative paths must be unique.")
+
+
+def resolve_admin_path(
+    raw_value,
+    *,
+    debug,
+    secret_key,
+    setting_name="DJANGO_ADMIN_PATH",
+    development_prefix="dev-admin",
+    allow_empty=False,
+    allow_legacy_alias=False,
+):
+    """Normalize and validate an administrative URL path setting.
 
     Raises ImproperlyConfigured with a message that never includes the supplied
     value, so startup errors cannot leak the secret path.
@@ -58,33 +73,43 @@ def resolve_admin_path(raw_value, *, debug, secret_key):
 
     value = (raw_value or "").strip()
     if not value:
+        if allow_empty:
+            return ""
         if debug:
-            return derive_development_admin_path(secret_key)
+            return derive_development_admin_path(
+                secret_key, development_prefix=development_prefix
+            )
         raise ImproperlyConfigured(
-            "DJANGO_ADMIN_PATH must be configured when DJANGO_DEBUG is false. "
-            "Generate one with: python backend/manage.py generate_admin_path"
+            f"{setting_name} must be configured when DJANGO_DEBUG is false. "
+            "Generate a secure path with the matching admin path command."
         )
 
     value = value.strip("/")
     if not value:
         raise ImproperlyConfigured(
-            "DJANGO_ADMIN_PATH must be a non-empty single URL path segment."
+            f"{setting_name} must be a non-empty single URL path segment."
         )
 
-    if len(value) < MIN_ADMIN_PATH_LENGTH or len(value) > MAX_ADMIN_PATH_LENGTH:
+    is_legacy_alias = allow_legacy_alias and value.lower() in {
+        "admin",
+        "mini-admin",
+    }
+    if not is_legacy_alias and (
+        len(value) < MIN_ADMIN_PATH_LENGTH or len(value) > MAX_ADMIN_PATH_LENGTH
+    ):
         raise ImproperlyConfigured(
-            "DJANGO_ADMIN_PATH must be between "
+            f"{setting_name} must be between "
             f"{MIN_ADMIN_PATH_LENGTH} and {MAX_ADMIN_PATH_LENGTH} characters."
         )
 
-    if value.lower() in RESERVED_ADMIN_PATH_SEGMENTS:
+    if value.lower() in RESERVED_ADMIN_PATH_SEGMENTS and not is_legacy_alias:
         raise ImproperlyConfigured(
-            "DJANGO_ADMIN_PATH conflicts with an existing or reserved route."
+            f"{setting_name} conflicts with an existing or reserved route."
         )
 
-    if ".." in value or not _ADMIN_PATH_RE.fullmatch(value):
+    if not is_legacy_alias and (".." in value or not _ADMIN_PATH_RE.fullmatch(value)):
         raise ImproperlyConfigured(
-            "DJANGO_ADMIN_PATH must contain only URL-safe characters "
+            f"{setting_name} must contain only URL-safe characters "
             "(letters, digits, dot, underscore, tilde, hyphen) and must not "
             "contain query strings, fragments or path separators."
         )

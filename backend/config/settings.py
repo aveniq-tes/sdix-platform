@@ -5,8 +5,10 @@ import sys
 import dj_database_url
 from botocore.config import Config
 from dotenv import load_dotenv
+from django.templatetags.static import static
+from django.urls import reverse_lazy
 
-from config.admin_path import resolve_admin_path
+from config.admin_path import resolve_admin_path, validate_admin_paths
 from config.deployment_config import validate_production_infrastructure
 from config.mini_admin_config import (
     resolve_google_oauth_config,
@@ -32,20 +34,55 @@ if not SECRET_KEY:
 if not DEBUG and SECRET_KEY == "local-development-only-insecure-key":
     raise RuntimeError("A secure DJANGO_SECRET_KEY is required for non-debug environments.")
 
-# Secret, configurable Django Admin prefix. This is obscurity only; Django
-# Admin still enforces its own authentication, staff status and permissions.
-# Production must set DJANGO_ADMIN_PATH; development derives a stable value.
+# Secret, independently configurable paths. These are obscurity only; both
+# interfaces continue to enforce their own authentication and permissions.
+# Production must configure both current paths through its secret manager.
+_path_generator = sys.argv[1:2] and sys.argv[1] in {
+    "generate_admin_path",
+    "generate_mini_admin_path",
+}
 _admin_path_raw = os.getenv("DJANGO_ADMIN_PATH", "")
-if not _admin_path_raw and not DEBUG and sys.argv[1:2] == ["generate_admin_path"]:
-    # Bootstrap exception: the generator command must import settings before
-    # the value it produces can be configured. All other commands still fail.
-    _admin_path_raw = "sdix-bootstrap-generate-admin-path"
+_mini_admin_path_raw = os.getenv("MINI_ADMIN_PATH", "")
+if not DEBUG and _path_generator:
+    # Generator commands must import settings before generated paths can be
+    # configured. All normal production commands still fail closed.
+    _admin_path_raw = _admin_path_raw or "sdix-bootstrap-django-admin-path"
+    _mini_admin_path_raw = _mini_admin_path_raw or "sdix-bootstrap-mini-admin-path"
 DJANGO_ADMIN_PATH = resolve_admin_path(
     _admin_path_raw,
     debug=DEBUG,
     secret_key=SECRET_KEY,
 )
-del _admin_path_raw
+MINI_ADMIN_PATH = resolve_admin_path(
+    _mini_admin_path_raw,
+    debug=DEBUG,
+    secret_key=f"{SECRET_KEY}:mini-admin",
+    setting_name="MINI_ADMIN_PATH",
+    development_prefix="dev-mini-admin",
+)
+DJANGO_ADMIN_PREVIOUS_PATH = resolve_admin_path(
+    os.getenv("DJANGO_ADMIN_PREVIOUS_PATH", ""),
+    debug=DEBUG,
+    secret_key=SECRET_KEY,
+    setting_name="DJANGO_ADMIN_PREVIOUS_PATH",
+    allow_empty=True,
+    allow_legacy_alias=True,
+)
+MINI_ADMIN_PREVIOUS_PATH = resolve_admin_path(
+    os.getenv("MINI_ADMIN_PREVIOUS_PATH", ""),
+    debug=DEBUG,
+    secret_key=f"{SECRET_KEY}:mini-admin-previous",
+    setting_name="MINI_ADMIN_PREVIOUS_PATH",
+    allow_empty=True,
+    allow_legacy_alias=True,
+)
+validate_admin_paths(
+    DJANGO_ADMIN_PATH,
+    MINI_ADMIN_PATH,
+    DJANGO_ADMIN_PREVIOUS_PATH,
+    MINI_ADMIN_PREVIOUS_PATH,
+)
+del _admin_path_raw, _mini_admin_path_raw, _path_generator
 
 ALLOWED_HOSTS = [
     host.strip()
@@ -82,6 +119,22 @@ MINI_ADMIN_LOGIN_LOCKOUT_SECONDS = resolve_positive_int(
     os.getenv("MINI_ADMIN_LOGIN_LOCKOUT_SECONDS", "900"),
     setting_name="MINI_ADMIN_LOGIN_LOCKOUT_SECONDS",
 )
+DJANGO_ADMIN_SESSION_IDLE_SECONDS = resolve_positive_int(
+    os.getenv("DJANGO_ADMIN_SESSION_IDLE_SECONDS", "1800"),
+    setting_name="DJANGO_ADMIN_SESSION_IDLE_SECONDS",
+)
+DJANGO_ADMIN_SESSION_ABSOLUTE_SECONDS = resolve_positive_int(
+    os.getenv("DJANGO_ADMIN_SESSION_ABSOLUTE_SECONDS", "28800"),
+    setting_name="DJANGO_ADMIN_SESSION_ABSOLUTE_SECONDS",
+)
+DJANGO_ADMIN_LOGIN_MAX_ATTEMPTS = resolve_positive_int(
+    os.getenv("DJANGO_ADMIN_LOGIN_MAX_ATTEMPTS", "5"),
+    setting_name="DJANGO_ADMIN_LOGIN_MAX_ATTEMPTS",
+)
+DJANGO_ADMIN_LOGIN_LOCKOUT_SECONDS = resolve_positive_int(
+    os.getenv("DJANGO_ADMIN_LOGIN_LOCKOUT_SECONDS", "900"),
+    setting_name="DJANGO_ADMIN_LOGIN_LOCKOUT_SECONDS",
+)
 MINI_ADMIN_COOKIE_SECURE = os.getenv(
     "MINI_ADMIN_COOKIE_SECURE", "false" if DEBUG else "true"
 ).strip().lower() in {"1", "true", "yes"}
@@ -89,6 +142,7 @@ MINI_ADMIN_COOKIE_SAMESITE = "Lax"
 
 _google_oauth = resolve_google_oauth_config(
     debug=DEBUG,
+    mini_admin_path=MINI_ADMIN_PATH,
     client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID", ""),
     client_secret=os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", ""),
     redirect_uri=os.getenv("GOOGLE_OAUTH_REDIRECT_URI", ""),
@@ -135,6 +189,10 @@ SECURE_HSTS_PRELOAD = os.getenv(
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 INSTALLED_APPS = [
+    # Unfold must come before django.contrib.admin.
+    "unfold",
+    "unfold.contrib.filters",
+    "unfold.contrib.forms",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -166,6 +224,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.mini_admin.middleware.DjangoAdminSecurityMiddleware",
     "apps.mini_admin.middleware.MiniAdminAuthMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -176,7 +235,7 @@ ROOT_URLCONF = "config.urls"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
+        "DIRS": [BASE_DIR / "templates"],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -187,6 +246,66 @@ TEMPLATES = [
         },
     },
 ]
+
+# Django Admin theme. Unfold wraps the existing admin without changing its
+# authentication, permissions, CSRF or session behavior.
+UNFOLD = {
+    "SITE_TITLE": "SDIX Administration",
+    "SITE_HEADER": "SDIX",
+    "SITE_SUBHEADER": "Research data platform",
+    "SITE_URL": "/",
+    "SITE_SYMBOL": "science",
+    "SHOW_HISTORY": True,
+    "SHOW_VIEW_ON_SITE": False,
+    "SHOW_BACK_BUTTON": True,
+    "BORDER_RADIUS": "6px",
+    "DASHBOARD_CALLBACK": (
+        "apps.mini_admin.dashboard_analytics.django_admin_dashboard_callback"
+    ),
+    "SIDEBAR": {
+        "show_all_applications": True,
+        "navigation": [
+            {
+                "title": "SDIX",
+                "separator": True,
+                "items": [
+                    {
+                        "title": "Analytics & Intelligence",
+                        "icon": "monitoring",
+                        "link": reverse_lazy("admin_analytics"),
+                        "permission": (
+                            "apps.mini_admin.dashboard_analytics."
+                            "django_admin_analytics_permission"
+                        ),
+                    }
+                ],
+            }
+        ],
+    },
+    # SDIX motion layer. Decorative only; respects prefers-reduced-motion.
+    "STYLES": [
+        lambda request: static("sdix_admin/admin-animations.css"),
+        lambda request: static("sdix_admin/admin-analytics.css"),
+    ],
+    "SCRIPTS": [
+        lambda request: static("sdix_admin/admin-interactions.js"),
+    ],
+    "COLORS": {
+        "primary": {
+            "50": "#eff6ff",
+            "100": "#dbeafe",
+            "200": "#bfdbfe",
+            "300": "#93c5fd",
+            "400": "#60a5fa",
+            "500": "#3b82f6",
+            "600": "#2563eb",
+            "700": "#1d4ed8",
+            "800": "#1e40af",
+            "900": "#1e3a8a",
+            "950": "#172554",
+        },
+    },
+}
 
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"

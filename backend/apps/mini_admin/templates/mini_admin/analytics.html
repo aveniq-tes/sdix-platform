@@ -1,0 +1,97 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}Analytics &amp; Intelligence{% endblock %}
+{% block page_title %}Analytics &amp; Intelligence{% endblock %}
+{% block content %}
+  <div class="analytics-report">
+  {% if analytics_error %}<p class="alert alert-error" role="alert">{{ analytics_error }}</p>{% endif %}
+
+  <form method="get" class="panel analytics-filter" data-loading-form aria-label="Analytics filters">
+    <div class="field"><label for="analytics-start">From</label><input id="analytics-start" type="date" name="start" value="{% if analytics %}{{ analytics.date_from }}{% else %}{{ request.GET.start }}{% endif %}"></div>
+    <div class="field"><label for="analytics-end">To</label><input id="analytics-end" type="date" name="end" value="{% if analytics %}{{ analytics.date_to }}{% else %}{{ request.GET.end }}{% endif %}"></div>
+    <div class="field"><label for="analytics-granularity">Interval</label><select id="analytics-granularity" name="granularity">
+      <option value="day"{% if analytics.granularity == "day" or not analytics and request.GET.granularity == "day" %} selected{% endif %}>Daily</option>
+      <option value="week"{% if analytics.granularity == "week" or request.GET.granularity == "week" %} selected{% endif %}>Weekly</option>
+      <option value="month"{% if analytics.granularity == "month" or request.GET.granularity == "month" %} selected{% endif %}>Monthly</option>
+      <option value="year"{% if analytics.granularity == "year" or request.GET.granularity == "year" %} selected{% endif %}>Yearly</option>
+    </select></div>
+    <label class="analytics-check"><input type="hidden" name="compare" value="0"><input type="checkbox" name="compare" value="1"{% if not request.GET or request.GET.compare != "0" %} checked{% endif %}> Compare previous period</label>
+    <button type="submit" class="button button-primary" data-loading-label="Applying…"><span data-submit-label>Apply filters</span><span class="button-spinner" aria-hidden="true" hidden></span></button>
+    {% if analytics %}<a class="button button-secondary" href="?start={{ analytics.date_from }}&amp;end={{ analytics.date_to }}&amp;granularity={{ analytics.granularity }}{% if analytics.comparison %}&amp;compare=1{% else %}&amp;compare=0{% endif %}&amp;format=csv">Export aggregate CSV</a>{% endif %}
+  </form>
+
+  {% if analytics %}
+    <section class="panel analytics-panel" aria-labelledby="platform-analytics-title">
+      <div class="panel-header"><div><h2 id="platform-analytics-title">1. Platform Analytics</h2><p class="muted small">Selected period: {{ analytics.date_from }} – {{ analytics.date_to }} · {{ analytics.granularity }} buckets</p></div></div>
+      <div class="stat-grid analytics-kpis">
+        <article class="stat-card"><p class="stat-label">New users</p><p class="stat-value">{{ analytics.series.users.total }}</p></article>
+        <article class="stat-card"><p class="stat-label">Organizations created</p><p class="stat-value">{{ analytics.series.organizations.total }}</p></article>
+        <article class="stat-card"><p class="stat-label">Datasets created</p><p class="stat-value">{{ analytics.series.datasets.total }}</p></article>
+        <article class="stat-card"><p class="stat-label">Research projects created</p><p class="stat-value">{{ analytics.series.research_projects.total }}</p></article>
+      </div>
+      {% if analytics.has_activity %}<div class="analytics-chart-grid">{% for chart in analytics.chart_series %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endfor %}</div>{% else %}<p class="analytics-empty" role="status">No platform activity was recorded for this reporting period.</p>{% endif %}
+      {% if analytics.comparison %}
+        <div class="analytics-comparison"><h3>Current vs previous period</h3>
+          {% for item in analytics.comparison %}<div class="analytics-comparison-row"><span>{{ item.label }}</span><div class="analytics-bars"><div><span>Current</span><div class="analytics-bar-track" title="{{ item.label }} current period: {{ item.current }}"><span class="analytics-bar-current" style="width: {{ item.current_width }}%"></span></div><strong>{{ item.current }}</strong></div><div><span>Previous</span><div class="analytics-bar-track" title="{{ item.label }} previous period: {{ item.previous }}"><span class="analytics-bar-previous" style="width: {{ item.previous_width }}%"></span></div><strong>{{ item.previous }}</strong></div></div><strong class="analytics-change">{{ item.change|stringformat:"+d" }}</strong></div>{% endfor %}
+        </div>
+      {% endif %}
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="users-analytics-title">
+      <div class="panel-header"><div><h2 id="users-analytics-title">2. User Analytics</h2><p class="muted small">Account creation trend and current status of accounts created in this period.</p></div><a href="{{ drilldowns.users }}" class="button button-quiet button-small">View users</a></div>
+      <div class="analytics-chart-grid analytics-chart-grid-compact">
+        {% for chart in analytics.chart_series %}{% if chart.key == "users" %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endif %}{% endfor %}
+        {% include "shared/analytics_breakdown.html" with title="Current status of accounts created in period" breakdown=analytics.user_states chart_type="donut" %}
+      </div>
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="organizations-analytics-title">
+      <div class="panel-header"><div><h2 id="organizations-analytics-title">3. Organization Analytics</h2><p class="muted small">Organization creation and currently active membership roles added in this period.</p></div><a href="{{ drilldowns.organizations }}" class="button button-quiet button-small">View organizations</a></div>
+      <div class="analytics-chart-grid analytics-chart-grid-compact">
+        {% for chart in analytics.chart_series %}{% if chart.key == "organizations" %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endif %}{% endfor %}
+        {% include "shared/analytics_breakdown.html" with title="Current roles of active memberships added in period" breakdown=analytics.membership_roles chart_type="pie" %}
+      </div>
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="dataset-analytics-title">
+      <div class="panel-header"><div><h2 id="dataset-analytics-title">4. Dataset and Data Exchange Analytics</h2><p class="muted small">Dataset lifecycle and platform artifact activity.</p></div></div>
+      <div class="analytics-chart-grid analytics-chart-grid-compact">
+        {% for chart in analytics.chart_series %}{% if chart.key == "datasets" %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endif %}{% endfor %}
+        {% include "shared/analytics_breakdown.html" with title="Current status of datasets created in period" breakdown=analytics.dataset_states chart_type="pie" %}
+      </div>
+      <p class="analytics-note">Data exchange workflows are not currently represented by an instrumented exchange domain; no exchange totals are inferred.</p>
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="storage-analytics-title">
+      <div class="panel-header"><div><h2 id="storage-analytics-title">5. Storage and Infrastructure Analytics</h2><p class="muted small">Storage figures use artifact metadata recorded by SDIX.</p></div></div>
+      <div class="analytics-chart-grid analytics-chart-grid-compact">
+        {% for chart in analytics.chart_series %}{% if chart.key == "artifacts" %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endif %}{% endfor %}
+        {% include "shared/analytics_breakdown.html" with title="Current state of artifacts created in period" breakdown=analytics.artifact_states chart_type="donut" %}
+      </div>
+      <p class="analytics-note">{{ analytics.artifact_bytes|filesizeformat }} recorded across {{ analytics.artifact_count }} artifacts. {{ analytics.storage_note }}</p>
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="security-analytics-title">
+      <div class="panel-header"><div><h2 id="security-analytics-title">6. Security Analytics</h2><p class="muted small">Recorded administrative sign-in outcomes and platform audit activity.</p></div><a href="{{ drilldowns.activity }}" class="button button-quiet button-small">View activity log</a></div>
+      <div class="analytics-chart-grid analytics-chart-grid-compact">
+        {% for chart in analytics.chart_series %}{% if chart.key == "audit_events" %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endif %}{% endfor %}
+        {% include "shared/analytics_breakdown.html" with title="Admin sign-in outcomes" breakdown=analytics.login_outcomes chart_type="donut" %}
+      </div>
+      {% if analytics.recent_security_events %}<div class="analytics-table-wrap"><table class="analytics-table"><caption>Recent denied sign-ins</caption><thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Actor</th></tr></thead><tbody>{% for event in analytics.recent_security_events %}<tr><td>{{ event.created_at|date:"Y-m-d H:i:s" }}</td><td>{{ event.event_type }}</td><td>{{ event.actor.username|default:"System" }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="analytics-empty">No denied sign-ins were recorded in the selected period.</p>{% endif %}
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="operations-analytics-title">
+      <div class="panel-header"><div><h2 id="operations-analytics-title">7. Operational Performance Analytics</h2><p class="muted small">Inspection workload, state distribution, and measured completion duration.</p></div></div>
+      <div class="analytics-chart-grid analytics-chart-grid-compact">
+        {% for chart in analytics.chart_series %}{% if chart.key == "inspection_runs" %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endif %}{% endfor %}
+        {% include "shared/analytics_breakdown.html" with title="Current state of runs created in period" breakdown=analytics.inspection_states chart_type="pie" %}
+      </div>
+      <p class="analytics-note">Average completed inspection duration: {% if analytics.average_inspection_duration_seconds != None %}{{ analytics.average_inspection_duration_seconds }} seconds{% else %}not available; no completed runs have timing data{% endif %}.</p>
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="detail-table-title">
+      <div class="panel-header"><div><h2 id="detail-table-title">Detailed activity table</h2><p class="muted small">Server-aggregated counts by selected interval.</p></div></div>
+      <div class="analytics-table-wrap"><table class="analytics-table"><thead><tr><th scope="col">Period</th><th scope="col">Users</th><th scope="col">Organizations</th><th scope="col">Datasets</th><th scope="col">Artifacts</th><th scope="col">Inspections</th><th scope="col">Audit events</th><th scope="col">Research projects</th></tr></thead><tbody>{% for row in analytics.daily %}<tr><th scope="row">{{ row.label }}</th><td>{{ row.users }}</td><td>{{ row.organizations }}</td><td>{{ row.datasets }}</td><td>{{ row.artifacts }}</td><td>{{ row.inspection_runs }}</td><td>{{ row.audit_events }}</td><td>{{ row.research_projects }}</td></tr>{% empty %}<tr><td colspan="8">No records are available for these filters.</td></tr>{% endfor %}</tbody></table></div>
+    </section>
+  {% endif %}
+  </div>
+{% endblock %}

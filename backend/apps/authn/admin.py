@@ -1,8 +1,10 @@
 from django.contrib import admin
+from unfold.admin import ModelAdmin
+
 from .models import APIKey
 
 @admin.register(APIKey)
-class APIKeyAdmin(admin.ModelAdmin):
+class APIKeyAdmin(ModelAdmin):
  list_display=('name','prefix','organization','user','created_at','expires_at','revoked_at','last_used_at')
  list_filter=('created_at','expires_at','revoked_at')
  search_fields=('name','prefix','organization__name','user__username')

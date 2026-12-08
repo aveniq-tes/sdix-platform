@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core import signing
 from django.db import IntegrityError
 
+from .constants import MINI_ADMIN_OAUTH_COOKIE_BINDINGS
 from .models import MiniAdminIdentity
 from .permissions import is_mini_admin_authorized
 
@@ -19,8 +20,7 @@ GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_TOKENINFO_ENDPOINT = "https://oauth2.googleapis.com/tokeninfo"
 GOOGLE_ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
 
-OAUTH_COOKIE_NAME = "sdix_mini_admin_oauth"
-OAUTH_COOKIE_PATH = "/mini-admin/auth/google/"
+OAUTH_COOKIE_NAME, OAUTH_COOKIE_PATH = MINI_ADMIN_OAUTH_COOKIE_BINDINGS[0]
 OAUTH_COOKIE_SALT = "apps.mini_admin.oauth.v1"
 OAUTH_CLOCK_LEEWAY_SECONDS = 60
 
@@ -81,11 +81,12 @@ def issue_oauth_cookie(response, *, state, code_verifier, nonce, next_url):
 
 
 def clear_oauth_cookie(response):
-    response.delete_cookie(
-        OAUTH_COOKIE_NAME,
-        path=OAUTH_COOKIE_PATH,
-        samesite=settings.MINI_ADMIN_COOKIE_SAMESITE,
-    )
+    for cookie_name, path in MINI_ADMIN_OAUTH_COOKIE_BINDINGS:
+        response.delete_cookie(
+            cookie_name,
+            path=path,
+            samesite=settings.MINI_ADMIN_COOKIE_SAMESITE,
+        )
 
 
 def read_oauth_cookie(request):

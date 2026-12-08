@@ -1,0 +1,64 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div id="content-main" class="sdix-dashboard">
+  {% if sdix_analytics_authorized %}
+    <h2 class="sdix-section-title">{% translate "Operational overview" %}</h2>
+    <section class="sdix-stat-grid" aria-label="{% translate 'Operational summary' %}">
+      <article class="sdix-stat-card"><p>{% translate "Users" %}</p><strong>{{ sdix_dashboard_summary.user_count }}</strong></article>
+      <article class="sdix-stat-card"><p>{% translate "Organizations" %}</p><strong>{{ sdix_dashboard_summary.organization_count }}</strong></article>
+      <article class="sdix-stat-card"><p>{% translate "Datasets" %}</p><strong>{{ sdix_dashboard_summary.dataset_count }}</strong></article>
+      <article class="sdix-stat-card"><p>{% translate "Pending artifacts" %}</p><strong>{{ sdix_dashboard_summary.pending_artifact_count }}</strong></article>
+      <article class="sdix-stat-card"><p>{% translate "Pending inspections" %}</p><strong>{{ sdix_dashboard_summary.pending_inspection_count }}</strong></article>
+    </section>
+
+    <section class="sdix-panel" aria-labelledby="sdix-operations-title">
+      <div class="sdix-panel-heading"><h2 id="sdix-operations-title">{% translate "System health and alerts" %}</h2></div>
+      <ul class="sdix-dashboard-indicators">
+        <li><span>{% translate "Database" %}</span><strong class="{% if sdix_dashboard_summary.health.database == 'available' %}sdix-status-ok{% else %}sdix-status-critical{% endif %}">{{ sdix_dashboard_summary.health.database|capfirst }}</strong></li>
+        <li><span>{% translate "Shared cache" %}</span><strong class="{% if sdix_dashboard_summary.health.cache == 'available' %}sdix-status-ok{% else %}sdix-status-critical{% endif %}">{{ sdix_dashboard_summary.health.cache|capfirst }}</strong></li>
+        <li><span>{% translate "Failed artifacts" %}</span><strong class="{% if sdix_dashboard_summary.failed_artifact_count %}sdix-status-critical{% else %}sdix-status-ok{% endif %}">{{ sdix_dashboard_summary.failed_artifact_count }}</strong></li>
+        <li><span>{% translate "Failed inspections" %}</span><strong class="{% if sdix_dashboard_summary.failed_inspection_count %}sdix-status-critical{% else %}sdix-status-ok{% endif %}">{{ sdix_dashboard_summary.failed_inspection_count }}</strong></li>
+      </ul>
+      {% if sdix_dashboard_summary.security_event_count_24h %}<p class="sdix-alert" role="alert">{{ sdix_dashboard_summary.security_event_count_24h }} {% translate "failed or denied admin sign-ins were recorded in the last 24 hours." %}</p>{% else %}<p class="sdix-empty">{% translate "No failed or denied admin sign-ins were recorded in the last 24 hours." %}</p>{% endif %}
+      <a class="sdix-analytics-link" href="{% url 'admin_analytics' %}">{% translate "Open Analytics &amp; Intelligence" %}</a>
+    </section>
+
+    <section class="sdix-panel" aria-labelledby="sdix-recent-admin-title">
+      <div class="sdix-panel-heading"><h2 id="sdix-recent-admin-title">{% translate "Recent administrative activity" %}</h2></div>
+      {% if sdix_dashboard_summary.recent_admin_events %}
+        <div class="sdix-table-wrap"><table class="sdix-table">
+          <thead><tr><th scope="col">{% translate "When" %}</th><th scope="col">{% translate "Event" %}</th><th scope="col">{% translate "Actor" %}</th><th scope="col">{% translate "Target" %}</th></tr></thead>
+          <tbody>{% for event in sdix_dashboard_summary.recent_admin_events %}<tr><td>{{ event.created_at|date:"Y-m-d H:i:s" }}</td><td>{{ event.event_type }}</td><td>{{ event.actor|default:"—" }}</td><td>{{ event.target_type|default:"—" }} {{ event.target_id|default:"" }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+      {% else %}<p class="sdix-empty">{% translate "No administrative activity has been recorded." %}</p>{% endif %}
+    </section>
+  {% else %}
+    <p class="sdix-notice">{% translate "Platform-wide analytics are available only to superusers and members of the Full Django Admin Access group." %}</p>
+  {% endif %}
+
+  {% if app_list %}
+    <section class="sdix-panel sdix-app-list" aria-labelledby="sdix-apps-title">
+      <div class="sdix-panel-heading"><h2 id="sdix-apps-title">{% translate "Administration" %}</h2></div>
+      <div class="sdix-app-grid">
+        {% for app in app_list %}
+          <section class="sdix-app-card">
+            <h3>{{ app.name }}</h3>
+            <ul>
+              {% for model in app.models %}
+                <li>
+                  {% if model.admin_url %}<a href="{{ model.admin_url }}">{{ model.name }}</a>{% else %}<span>{{ model.name }}</span>{% endif %}
+                  {% if model.add_url %}<a class="sdix-add-link" href="{{ model.add_url }}">{% translate "Add" %}</a>{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          </section>
+        {% endfor %}
+      </div>
+    </section>
+  {% else %}
+    <p class="sdix-empty">{% translate "You do not have permission to view or edit anything." %}</p>
+  {% endif %}
+</div>
+{% endblock %}

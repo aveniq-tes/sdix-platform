@@ -1,0 +1,26 @@
+<figure class="analytics-breakdown-card">
+  <figcaption><span>{{ title }}</span><strong>{{ breakdown.total }}</strong></figcaption>
+  {% if breakdown.total %}
+    <svg class="analytics-breakdown-chart" viewBox="0 0 100 100" role="img" aria-label="{{ title }} distribution">
+      <title>{{ title }} distribution</title>
+      {% if chart_type == "donut" %}
+        <circle class="analytics-donut-track" cx="50" cy="50" r="43"></circle>
+        {% for item in breakdown.items %}
+          {% if item.total %}<circle class="analytics-donut-segment {{ item.color_class }}" cx="50" cy="50" r="43" stroke-dasharray="{{ item.dasharray }}" stroke-dashoffset="{{ item.dashoffset }}" tabindex="0" role="img" aria-label="{{ item.label }}: {{ item.total }} ({{ item.percentage }} percent)" transform="rotate(-90 50 50)"><title>{{ item.label }}: {{ item.total }} ({{ item.percentage }}%)</title></circle>{% endif %}
+        {% endfor %}
+        <text class="analytics-donut-total" x="50" y="54" text-anchor="middle">{{ breakdown.total }}</text>
+      {% else %}
+        {% for item in breakdown.items %}
+          {% if item.total %}<path class="analytics-pie-segment {{ item.color_class }}" d="{{ item.path }}" tabindex="0" role="img" aria-label="{{ item.label }}: {{ item.total }} ({{ item.percentage }} percent)"><title>{{ item.label }}: {{ item.total }} ({{ item.percentage }}%)</title></path>{% endif %}
+        {% endfor %}
+      {% endif %}
+    </svg>
+  {% else %}
+    <p class="analytics-empty">No records are available for this distribution.</p>
+  {% endif %}
+  <ul class="analytics-breakdown-legend">
+    {% for item in breakdown.items %}
+      <li><span class="analytics-legend-swatch {{ item.color_class }}" aria-hidden="true"></span><span>{{ item.label }}</span><strong>{{ item.total }}</strong></li>
+    {% endfor %}
+  </ul>
+</figure>

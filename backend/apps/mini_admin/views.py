@@ -1,12 +1,14 @@
+import csv
 import secrets
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.forms import PasswordChangeForm
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
-from django.http import HttpResponseBadRequest, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
@@ -127,7 +129,7 @@ def login_view(request):
                     request=request,
                     metadata={"reason": "no_mini_admin_access", "outcome": "denied"},
                 )
-                error = "This account does not have mini admin access."
+                error = "Invalid username or password."
             else:
                 clear_login_failures(request, submitted_identifier)
                 _audit(
@@ -180,32 +182,144 @@ def logout_view(request):
 @mini_admin_required
 @require_GET
 def dashboard(request):
-    from apps.audit.models import AuditEvent
-    from apps.datasets.models import Dataset, DatasetVersion
-    from apps.organizations.models import Membership, Organization
-    from apps.projects.models import ResearchProject
+    from .dashboard_analytics import build_dashboard_summary
 
-    mini_admin_group_names = (MINI_ADMIN_ACCESS_GROUP, MINI_ADMIN_MANAGER_GROUP)
+    summary = build_dashboard_summary()
     context = _page_context(
         request,
         "overview",
-        user_count=User.objects.count(),
-        active_user_count=User.objects.filter(is_active=True).count(),
-        mini_admin_user_count=User.objects.filter(
-            groups__name__in=mini_admin_group_names
-        ).distinct().count(),
-        manager_count=User.objects.filter(
-            groups__name=MINI_ADMIN_MANAGER_GROUP
-        ).distinct().count(),
-        organization_count=Organization.objects.count(),
-        membership_count=Membership.objects.filter(is_active=True).count(),
-        dataset_count=Dataset.objects.count(),
-        dataset_version_count=DatasetVersion.objects.count(),
-        project_count=ResearchProject.objects.count(),
-        audit_event_count=AuditEvent.objects.count(),
-        recent_events=MiniAdminAuditLog.objects.select_related("actor")[:8],
+        summary=summary,
+        recent_events=summary["recent_admin_events"],
     )
     return render(request, "mini_admin/dashboard.html", context)
+
+
+def _analytics_csv_response(analytics):
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = (
+        f'attachment; filename="sdix-analytics-{analytics["date_from"]}-'
+        f'{analytics["date_to"]}.csv"'
+    )
+    report = csv.writer(response)
+    report.writerow(["SDIX Analytics", analytics["date_from"], analytics["date_to"]])
+    report.writerow(["Metric", "Selected period", "Previous period", "Change"])
+    for row in analytics["comparison"]:
+        report.writerow([row["label"], row["current"], row["previous"], row["change"]])
+    report.writerow([])
+    report.writerow(["Date bucket", "Users", "Organizations", "Datasets", "Artifacts", "Inspections", "Audit events", "Research projects"])
+    for row in analytics["daily"]:
+        report.writerow(
+            [
+                row["date"].isoformat(),
+                row["users"],
+                row["organizations"],
+                row["datasets"],
+                row["artifacts"],
+                row["inspection_runs"],
+                row["audit_events"],
+                row["research_projects"],
+            ]
+        )
+    return response
+
+
+@never_cache
+@mini_admin_manager_required
+@require_GET
+def analytics(request):
+    from .dashboard_analytics import DashboardFilterError, build_dashboard_analytics
+
+    analytics_data = None
+    error = ""
+    try:
+        analytics_data = build_dashboard_analytics(
+            start=request.GET.get("start"),
+            end=request.GET.get("end"),
+            granularity=request.GET.get("granularity", "day"),
+            compare=request.GET.get("compare") != "0",
+        )
+    except DashboardFilterError as exception:
+        error = str(exception)
+
+    if request.GET.get("format") == "csv":
+        if analytics_data is None:
+            return HttpResponseBadRequest(error)
+        return _analytics_csv_response(analytics_data)
+
+    drilldowns = {
+        "users": reverse("mini_admin:users"),
+        "organizations": reverse("mini_admin:organizations"),
+        "activity": reverse("mini_admin:activity"),
+    }
+    context = _page_context(
+        request,
+        "analytics",
+        analytics=analytics_data,
+        analytics_error=error,
+        drilldowns=drilldowns,
+    )
+    return render(request, "mini_admin/analytics.html", context)
+
+
+@never_cache
+def django_admin_analytics(request):
+    from django.contrib import admin
+    from django.contrib.auth import get_user_model
+    from django.urls import NoReverseMatch, reverse
+
+    from apps.audit.models import AuditEvent
+    from apps.organizations.models import Organization
+
+    from .dashboard_analytics import (
+        DashboardFilterError,
+        build_dashboard_analytics,
+        has_platform_analytics_permission,
+    )
+
+    if not has_platform_analytics_permission(request.user):
+        raise PermissionDenied
+
+    analytics_data = None
+    error = ""
+    try:
+        analytics_data = build_dashboard_analytics(
+            start=request.GET.get("start"),
+            end=request.GET.get("end"),
+            granularity=request.GET.get("granularity", "day"),
+            compare=request.GET.get("compare") != "0",
+        )
+    except DashboardFilterError as exception:
+        error = str(exception)
+
+    if request.GET.get("format") == "csv":
+        if analytics_data is None:
+            return HttpResponseBadRequest(error)
+        return _analytics_csv_response(analytics_data)
+
+    context = admin.site.each_context(request)
+    drilldowns = {}
+    for key, model in (
+        ("users", get_user_model()),
+        ("organizations", Organization),
+        ("activity", AuditEvent),
+    ):
+        permission = f"{model._meta.app_label}.view_{model._meta.model_name}"
+        if request.user.has_perm(permission) and admin.site.is_registered(model):
+            try:
+                drilldowns[key] = reverse(
+                    f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist"
+                )
+            except NoReverseMatch:
+                continue
+    context.update(
+        {
+            "title": "Analytics & Intelligence",
+            "analytics": analytics_data,
+            "analytics_error": error,
+            "drilldowns": drilldowns,
+        }
+    )
+    return render(request, "admin/analytics.html", context)
 
 
 def _access_flags(user):

@@ -1,10 +1,11 @@
 from django.contrib import admin
+from unfold.admin import ModelAdmin
 
 from .models import ResearchActivity
 
 
 @admin.register(ResearchActivity)
-class ResearchActivityAdmin(admin.ModelAdmin):
+class ResearchActivityAdmin(ModelAdmin):
     list_display = (
         "title",
         "activity_type",

@@ -1,14 +1,15 @@
 # Mini Admin and Secret Django Admin Path
 
-The mini admin is a small, server-rendered administration surface at
-`/mini-admin/`. It is intentionally separate from Django Admin:
+The mini admin is a small, server-rendered administration surface at the
+independently configured `MINI_ADMIN_PATH`. It is intentionally separate from
+Django Admin:
 
 - Its authentication **never** calls `django.contrib.auth.login()`, so signing
   in to the mini admin does not create a Django Admin session.
 - Django Admin continues to enforce its own staff status, model permissions,
   CSRF checks and session authentication.
-- Django Admin is mounted at a configurable, non-default prefix instead of
-  `/admin/`.
+- Both panels use independent, high-entropy configured paths instead of
+  `/admin/` and `/mini-admin/`.
 
 The custom admin prefix is **obscurity, not authentication**. It reduces noise
 from automated scanners but does not replace Django's authorization checks.
@@ -62,10 +63,11 @@ The login form accepts a username or a **unique** email address. Authentication
 still uses Django's configured authentication backend and password hashers.
 Passwords are never stored by the mini admin.
 
-The mini admin issues its own signed cookie:
+The mini admin issues its own signed, path-scoped cookie:
 
-- name: `sdix_mini_admin`
-- path: `/mini-admin/` (not sent to Django Admin or API routes)
+- name: path-derived `sdix_mini_admin_<digest>`; the legacy fixed name is
+  accepted only during an explicitly configured `/mini-admin/` migration alias
+- path: the configured Mini Admin path (not sent to Django Admin or API routes)
 - `HttpOnly`, `SameSite=Lax`, `Secure` by default outside debug
 - signed with `DJANGO_SECRET_KEY`
 - bound to the user's current password hash, so a password change or reset
@@ -74,7 +76,12 @@ The mini admin issues its own signed cookie:
 
 Idle and absolute lifetimes are configurable. Login attempts are rate limited
 per client IP and identifier using the configured Django cache. Production
-should use Redis so limits are shared across workers.
+must use Redis so limits are shared across workers.
+
+Django Admin uses its own native session authentication. Its login is throttled
+per client IP and identifier, failed and successful login events are written
+without credential values to the append-only admin audit log, and authenticated
+admin sessions expire after the configured idle and absolute limits.
 
 ### Google OAuth
 
@@ -97,8 +104,8 @@ different account is rejected and must be resolved by an administrator.
 #### Google Cloud setup
 
 1. Create an OAuth 2.0 Client ID of type **Web application**.
-2. Add the exact redirect URI, for example
-   `https://api.example.com/mini-admin/auth/google/callback/`.
+2. Add the exact redirect URI using the configured Mini Admin path:
+   `https://api.example.com/<MINI_ADMIN_PATH>/auth/google/callback/`.
 3. Set the following environment variables (secrets only via the platform
    secret manager):
 
@@ -106,7 +113,7 @@ different account is rejected and must be resolved by an administrator.
 MINI_ADMIN_GOOGLE_ENABLED=true
 GOOGLE_OAUTH_CLIENT_ID=...
 GOOGLE_OAUTH_CLIENT_SECRET=...
-GOOGLE_OAUTH_REDIRECT_URI=https://api.example.com/mini-admin/auth/google/callback/
+GOOGLE_OAUTH_REDIRECT_URI=https://api.example.com/<MINI_ADMIN_PATH>/auth/google/callback/
 # Optional:
 MINI_ADMIN_GOOGLE_ALLOWED_DOMAINS=example.org,example.com
 MINI_ADMIN_GOOGLE_TIMEOUT_SECONDS=10
@@ -117,50 +124,103 @@ If Google OAuth is disabled, the password form still works and the Google
 button is not shown. Enabling OAuth with missing or invalid credentials fails
 startup rather than silently exposing a broken flow.
 
-## Secret Django Admin path
+## Independent secret admin paths
 
-`DJANGO_ADMIN_PATH` controls the path segment where Django Admin is mounted.
-`/admin/` then returns 404.
+`DJANGO_ADMIN_PATH` and `MINI_ADMIN_PATH` independently control the path
+segments for Django Admin and Mini Admin. They must be distinct. Unless an
+operator explicitly configures a temporary previous-path alias, `/admin/` and
+`/mini-admin/` return 404.
 
-Generate a value:
+Generate each value independently:
 
-```bash
-python backend/manage.py generate_admin_path
+```powershell
+python backend\manage.py generate_admin_path
+python backend\manage.py generate_mini_admin_path
 ```
 
-Set it in the environment and restart the application:
+Store the output in the hosting platform's secret manager and inject it as:
 
 ```dotenv
-DJANGO_ADMIN_PATH=sdix-<random-value>
+DJANGO_ADMIN_PATH=<generated-django-admin-path>
+MINI_ADMIN_PATH=<generated-mini-admin-path>
 ```
 
-Validation rules:
+Do not put generated values in source control, public documentation, API
+responses, public navigation or frontend bundles. Startup validates both
+values, rejects collisions and invalid path syntax without echoing the secret.
+Production refuses to start if either current path is unset or invalid. In
+development, unset paths derive stable, distinct values from `DJANGO_SECRET_KEY`
+so restarts do not change them; this is a local-only convenience.
 
-- one URL path segment, 16-128 characters
-- letters, digits, dot, underscore, tilde and hyphen only
-- no query string, fragment, path separator or `..`
-- cannot collide with reserved routes such as `admin`, `api`, `health` or
-  `mini-admin`
+### Controlled path rotation
 
-Outside development, the application refuses to start when the value is
-missing or invalid. In development, an unset value derives a stable path from
-`DJANGO_SECRET_KEY` so restarts do not change the URL. Treat that derived path
-as local-only convenience.
+1. Generate both new path values and store them securely. Keep the currently
+   active values available to authorized operators.
+2. In one deployment, set each new current value and set the matching
+   `DJANGO_ADMIN_PREVIOUS_PATH` / `MINI_ADMIN_PREVIOUS_PATH` to its former
+   current value. For the one-time migration from the old fixed routes, the
+   corresponding previous value may be `admin` or `mini-admin`.
+3. Deploy all application workers with the same configuration. Verify both new
+   URLs using authorized accounts before distributing them over a secure
+   channel. Native admin sessions survive the path change; Mini Admin users can
+   reauthenticate at the new path, and its cookie/logout handling covers both
+   paths during the overlap. In-progress Google OAuth attempts may need a retry.
+4. After operators confirm access at the new URLs, remove both previous values
+   and redeploy. The old aliases then return 404. Keep a controlled rollback
+   plan in the secret manager rather than leaving aliases enabled indefinitely.
 
-Rotating the path means changing `DJANGO_ADMIN_PATH` and restarting. Bookmark
-the new URL; old bookmarks return 404. Django Admin authentication and
-permissions are unchanged.
+Current admin paths are not generated into public links. `reverse()` emits only
+the current path, and all routes continue to enforce normal authentication and
+authorization; hiding a URL is not an access-control mechanism.
+
+### Django Admin theme (Unfold)
+
+Django Admin uses [Unfold](https://unfoldadmin.com/) for layout, navigation,
+forms and inlines. Unfold replaces only admin templates and static assets:
+
+- `unfold` and its optional filter/form integrations are listed before
+  `django.contrib.admin` in `INSTALLED_APPS`.
+- `UNFOLD` in `backend/config/settings.py` sets the SDIX title, header, symbol
+  and primary color. There are no theme environment variables.
+- Project admin classes subclass `unfold.admin.ModelAdmin` and inlines subclass
+  `unfold.admin.TabularInline` so change forms and inlines pick up the theme.
+- Authentication, staff checks, model permissions, CSRF and sessions are still
+  provided by `django.contrib.admin`; Unfold does not bypass them.
+- Run `collectstatic` during deployment so Unfold's admin assets are served by
+  the production static file handler.
+
+### Motion and accessibility
+
+Both administration surfaces include a small, decorative CSS motion layer:
+
+- Django Admin: `sdix_admin/admin-animations.css`, loaded through
+  `UNFOLD["STYLES"]`. It adds page, sidebar, dashboard cards and charts,
+  changelist-row, button, form-control, modal and login entrances plus
+  hover/focus transitions.
+- Mini admin: appended to `mini_admin/app.css`. It adds sidebar, page, panel,
+  stat-card, chart, table-row, button, field, alert and sign-in card entrances
+  plus hover/focus transitions.
+- `sdix_admin/admin-interactions.js` adds accessible password visibility and
+  submit feedback to both sign-in surfaces; it does not inspect credentials.
+- Animations never change authentication, permissions, layout, focus order or
+  form behavior. They are disabled with `prefers-reduced-motion: reduce`.
+- Run `collectstatic` after changing either stylesheet.
 
 ## Security controls
 
 - CSRF protection on every state-changing form via Django middleware.
 - Append-only mini admin audit log for sign-in, OAuth failures, logout,
-  activation/deactivation, access changes and password changes.
+  activation/deactivation, access changes, password changes, and native Django
+  Admin sign-in success/failure.
 - Audit metadata is allow-listed; tokens, codes, cookies and raw OAuth responses
   are never persisted.
 - Safe `next` redirects restricted to same-host mini admin paths.
 - No secrets in templates, static assets, client-side code or logs.
 - Session cookie path isolation plus a separate signed cookie format.
+- Django Admin login throttling is backed by the configured shared cache, with
+  a 30-minute idle timeout and 8-hour absolute session limit by default.
+- HTTPS redirect and secure cookies are enabled by the existing production
+  settings; proxy headers must only be trusted from a configured proxy.
 - Minimum-length, complexity and common-password validation reuse Django's
   configured password validators.
 
@@ -168,7 +228,12 @@ permissions are unchanged.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `DJANGO_ADMIN_PATH` | dev-derived | Required outside debug. |
+| `DJANGO_ADMIN_PATH` / `MINI_ADMIN_PATH` | distinct dev-derived paths | Both required in production; generate separately. |
+| `DJANGO_ADMIN_PREVIOUS_PATH` / `MINI_ADMIN_PREVIOUS_PATH` | empty | Temporary aliases for staged rotation; remove after cutover. |
+| `DJANGO_ADMIN_SESSION_IDLE_SECONDS` | `1800` | Native admin inactivity timeout. |
+| `DJANGO_ADMIN_SESSION_ABSOLUTE_SECONDS` | `28800` | Native admin absolute session lifetime. |
+| `DJANGO_ADMIN_LOGIN_MAX_ATTEMPTS` | `5` | Failed native admin attempts before throttling. |
+| `DJANGO_ADMIN_LOGIN_LOCKOUT_SECONDS` | `900` | Native admin throttle window. |
 | `MINI_ADMIN_SESSION_IDLE_SECONDS` | `1800` | Sliding idle timeout. |
 | `MINI_ADMIN_SESSION_ABSOLUTE_SECONDS` | `28800` | Maximum session age. |
 | `MINI_ADMIN_LOGIN_MAX_ATTEMPTS` | `5` | Failed attempts before lockout. |
@@ -176,7 +241,7 @@ permissions are unchanged.
 | `MINI_ADMIN_COOKIE_SECURE` | `true` outside debug | Force `Secure` cookie flag. |
 | `MINI_ADMIN_GOOGLE_ENABLED` | auto | Enabled automatically when both credentials are set. |
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | empty | Must be set together. |
-| `GOOGLE_OAUTH_REDIRECT_URI` | empty | Must end at `/mini-admin/auth/google/callback/`. |
+| `GOOGLE_OAUTH_REDIRECT_URI` | empty | Exact HTTPS callback using the configured Mini Admin path. |
 | `MINI_ADMIN_GOOGLE_ALLOWED_DOMAINS` | empty | Optional comma-separated allow list. |
 | `MINI_ADMIN_GOOGLE_TIMEOUT_SECONDS` | `10` | HTTP timeout for Google calls. |
 | `MINI_ADMIN_OAUTH_STATE_SECONDS` | `600` | OAuth state cookie lifetime. |
@@ -193,5 +258,9 @@ permissions are unchanged.
 - The secret admin path is not a substitute for strong authentication. Protect
   Django Admin with staff-only accounts, least-privilege permissions, HTTPS and
   network controls.
+- Neither panel currently enforces MFA locally. Google OAuth is not proof of
+  MFA unless the identity provider enforces and attests an appropriate policy;
+  require MFA at the identity provider or add a supported Django MFA solution
+  before production exposure.
 - Production rate limits require a shared cache such as Redis; the development
   local-memory cache is per process.

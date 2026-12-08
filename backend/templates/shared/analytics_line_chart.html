@@ -1,0 +1,13 @@
+<figure class="analytics-chart-card">
+  <figcaption><span>{{ chart.title }}</span><strong>{{ chart.total }}</strong></figcaption>
+  <svg class="analytics-line-chart" viewBox="0 0 1000 110" role="img" aria-label="{{ chart.title }} by {{ analytics.granularity }}">
+    <title>{{ chart.title }} by {{ analytics.granularity }}; markers have date and count tooltips</title>
+    {% if chart.key == "datasets" %}<polygon class="analytics-area {{ chart.color_class }}" points="{{ chart.area_points }}"></polygon>{% endif %}
+    <polyline class="analytics-line {{ chart.color_class }}" points="{{ chart.points }}"></polyline>
+    {% for point in chart.values %}
+      <circle class="analytics-marker {{ chart.color_class }}" cx="{{ point.x }}" cy="{{ point.y }}" r="3" tabindex="0" role="img" aria-label="{{ point.label }}: {{ point.value }} {{ chart.title }}"><title>{{ point.label }}: {{ point.value }} {{ chart.title }}</title></circle>
+    {% endfor %}
+  </svg>
+  <div class="analytics-chart-axis"><span>{{ analytics.date_from }}</span><span>{{ analytics.date_to }}</span></div>
+  <p class="analytics-legend"><span class="analytics-legend-swatch {{ chart.color_class }}"></span>{{ chart.title }}</p>
+</figure>

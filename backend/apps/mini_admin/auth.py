@@ -9,6 +9,7 @@ from django.core import signing
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from .constants import (
+    MINI_ADMIN_COOKIE_BINDINGS,
     MINI_ADMIN_COOKIE_NAME,
     MINI_ADMIN_COOKIE_PATH,
     MINI_ADMIN_COOKIE_SALT,
@@ -112,17 +113,26 @@ def refresh_mini_admin_cookie(response, session):
 
 
 def clear_mini_admin_cookie(response):
-    response.delete_cookie(
-        MINI_ADMIN_COOKIE_NAME,
-        path=MINI_ADMIN_COOKIE_PATH,
-        samesite=settings.MINI_ADMIN_COOKIE_SAMESITE,
-    )
+    for cookie_name, path in MINI_ADMIN_COOKIE_BINDINGS:
+        response.delete_cookie(
+            cookie_name,
+            path=path,
+            samesite=settings.MINI_ADMIN_COOKIE_SAMESITE,
+        )
 
 
 def read_mini_admin_session(request):
     """Validate the signed cookie and return the authorized user, if any."""
 
-    raw = request.COOKIES.get(MINI_ADMIN_COOKIE_NAME)
+    cookie_name = next(
+        (
+            name
+            for name, path in MINI_ADMIN_COOKIE_BINDINGS
+            if request.path.startswith(path)
+        ),
+        None,
+    )
+    raw = request.COOKIES.get(cookie_name) if cookie_name else None
     if not raw:
         return None
 

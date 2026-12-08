@@ -8,7 +8,7 @@
     <div class="alert alert-error" role="alert">{{ error }}</div>
   {% endif %}
 
-  <form method="post" action="{% url 'mini_admin:login' %}" class="stack" novalidate>
+  <form method="post" action="{% url 'mini_admin:login' %}" class="stack" data-auth-form>
     {% csrf_token %}
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
 
@@ -20,11 +20,17 @@
 
     <div class="field">
       <label for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
-      {{ form.password }}
+      <div class="password-control">
+        {{ form.password }}
+        <button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false" data-password-toggle>Show</button>
+      </div>
       {% if form.password.errors %}<p class="field-error">{{ form.password.errors.0 }}</p>{% endif %}
     </div>
 
-    <button type="submit" class="button button-primary button-block">Sign in</button>
+    <button type="submit" class="button button-primary button-block" data-loading-label="Signing in…">
+      <span data-submit-label>Sign in</span>
+      <span class="button-spinner" aria-hidden="true" hidden></span>
+    </button>
   </form>
 
   {% if google_enabled %}
