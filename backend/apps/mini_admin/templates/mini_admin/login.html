@@ -1,0 +1,36 @@
+{% extends "mini_admin/auth_base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+  <h1 class="auth-title">Sign in</h1>
+  <p class="muted">Use your SDIX account or an authorized Google account.</p>
+
+  {% if error %}
+    <div class="alert alert-error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="{% url 'mini_admin:login' %}" class="stack" novalidate>
+    {% csrf_token %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+
+    <div class="field">
+      <label for="{{ form.identifier.id_for_label }}">{{ form.identifier.label }}</label>
+      {{ form.identifier }}
+      {% if form.identifier.errors %}<p class="field-error">{{ form.identifier.errors.0 }}</p>{% endif %}
+    </div>
+
+    <div class="field">
+      <label for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
+      {{ form.password }}
+      {% if form.password.errors %}<p class="field-error">{{ form.password.errors.0 }}</p>{% endif %}
+    </div>
+
+    <button type="submit" class="button button-primary button-block">Sign in</button>
+  </form>
+
+  {% if google_enabled %}
+    <div class="divider"><span>or</span></div>
+    <a class="button button-google button-block" href="{% url 'mini_admin:google_start' %}{% if next %}?next={{ next|urlencode }}{% endif %}">
+      Continue with Google
+    </a>
+  {% endif %}
+{% endblock %}

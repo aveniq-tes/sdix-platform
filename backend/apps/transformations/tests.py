@@ -7,6 +7,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, transaction
@@ -54,6 +55,7 @@ User = get_user_model()
 
 class TransformationTrustLoopTests(TestCase):
     def setUp(self):
+        cache.clear()
         seed_transformation_fixture(self)
 
     def tearDown(self):

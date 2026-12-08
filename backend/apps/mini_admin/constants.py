@@ -1,0 +1,13 @@
+MINI_ADMIN_ACCESS_GROUP = "Mini Admin Access"
+MINI_ADMIN_MANAGER_GROUP = "Mini Admin Manager"
+FULL_DJANGO_ADMIN_GROUP = "Full Django Admin Access"
+
+MINI_ADMIN_GROUPS = (
+    MINI_ADMIN_ACCESS_GROUP,
+    MINI_ADMIN_MANAGER_GROUP,
+    FULL_DJANGO_ADMIN_GROUP,
+)
+
+MINI_ADMIN_COOKIE_NAME = "sdix_mini_admin"
+MINI_ADMIN_COOKIE_PATH = "/mini-admin/"
+MINI_ADMIN_COOKIE_SALT = "apps.mini_admin.auth.v1"

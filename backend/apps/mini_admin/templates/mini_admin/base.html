@@ -1,0 +1,62 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Mini Admin{% endblock %} &middot; SDIX</title>
+  <link rel="stylesheet" href="{% static 'mini_admin/app.css' %}">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="{% url 'mini_admin:dashboard' %}">
+        <span class="brand-mark">SDIX</span>
+        <span class="brand-sub">Mini Admin</span>
+      </a>
+      <nav class="nav" aria-label="Mini admin sections">
+        <a href="{% url 'mini_admin:dashboard' %}" class="nav-link{% if active_section == 'overview' %} is-active{% endif %}">Overview</a>
+        <a href="{% url 'mini_admin:users' %}" class="nav-link{% if active_section == 'users' %} is-active{% endif %}">Users</a>
+        <a href="{% url 'mini_admin:organizations' %}" class="nav-link{% if active_section == 'organizations' %} is-active{% endif %}">Organizations</a>
+        <a href="{% url 'mini_admin:activity' %}" class="nav-link{% if active_section == 'activity' %} is-active{% endif %}">Activity</a>
+        <a href="{% url 'mini_admin:settings' %}" class="nav-link{% if active_section == 'settings' %} is-active{% endif %}">Settings</a>
+      </nav>
+      <div class="sidebar-footer">
+        <div class="identity">
+          <span class="identity-name">{{ mini_admin_user.username }}</span>
+          {% if is_manager %}<span class="badge badge-manager">Manager</span>{% endif %}
+        </div>
+        <form method="post" action="{% url 'mini_admin:logout' %}">
+          {% csrf_token %}
+          <button type="submit" class="button button-quiet button-small">Sign out</button>
+        </form>
+      </div>
+    </aside>
+
+    <main class="content">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Mini Admin</p>
+          <h1>{% block heading %}{% block page_title %}Overview{% endblock %}{% endblock %}</h1>
+        </div>
+        <div class="topbar-actions">
+          {% if can_open_admin %}
+            <a class="button button-secondary" href="{% url 'admin:index' %}">Open Full Django Admin</a>
+          {% endif %}
+        </div>
+      </header>
+
+      {% if messages %}
+        <div class="messages" role="status">
+          {% for message in messages %}
+            <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

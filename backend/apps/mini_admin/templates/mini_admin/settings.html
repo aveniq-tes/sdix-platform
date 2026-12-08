@@ -1,0 +1,49 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}Settings{% endblock %}
+{% block page_title %}Settings{% endblock %}
+{% block content %}
+  <div class="grid-two">
+    <section class="panel">
+      <div class="panel-header"><h2>Account</h2></div>
+      <dl class="detail-list">
+        <dt>Username</dt><dd>{{ account.username }}</dd>
+        <dt>Email</dt><dd>{{ account.email|default:"-" }}</dd>
+        <dt>Name</dt><dd>{{ account.get_full_name|default:"-" }}</dd>
+        <dt>Staff</dt><dd>{% if account.is_staff %}Yes{% else %}No{% endif %}</dd>
+        <dt>Superuser</dt><dd>{% if account.is_superuser %}Yes{% else %}No{% endif %}</dd>
+        <dt>Mini admin role</dt>
+        <dd>{% if is_manager %}<span class="badge badge-manager">Manager</span>{% else %}<span class="badge">Access</span>{% endif %}</dd>
+      </dl>
+      <p><a class="button button-secondary" href="{% url 'mini_admin:password_change' %}">Change password</a></p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Django groups</h2></div>
+      {% if account_groups %}
+        <div class="badge-cell">
+          {% for group in account_groups %}<span class="badge">{{ group.name }}</span>{% endfor %}
+        </div>
+      {% else %}
+        <p class="muted">No groups.</p>
+      {% endif %}
+
+      <div class="panel-header panel-header-spaced"><h2>Google identity</h2></div>
+      {% if account_identity %}
+        <dl class="detail-list">
+          <dt>Email</dt><dd>{{ account_identity.email }}</dd>
+          <dt>Linked</dt><dd>{{ account_identity.created_at|date:"Y-m-d H:i:s" }}</dd>
+        </dl>
+      {% else %}
+        <p class="muted">No Google identity linked yet.</p>
+      {% endif %}
+
+      <div class="panel-header panel-header-spaced"><h2>Full Django Admin</h2></div>
+      {% if can_open_admin %}
+        <p class="muted">You have staff access. Opening Django Admin may still require a separate sign-in.</p>
+        <a class="button button-secondary" href="{% url 'admin:index' %}">Open Full Django Admin</a>
+      {% else %}
+        <p class="muted">Your account does not have Django staff access.</p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

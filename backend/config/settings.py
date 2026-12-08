@@ -1,10 +1,17 @@
 from pathlib import Path
 import os
+import sys
 
 import dj_database_url
 from botocore.config import Config
 from dotenv import load_dotenv
 
+from config.admin_path import resolve_admin_path
+from config.deployment_config import validate_production_infrastructure
+from config.mini_admin_config import (
+    resolve_google_oauth_config,
+    resolve_positive_int,
+)
 from config.storage_config import validate_s3_storage_config
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -25,6 +32,21 @@ if not SECRET_KEY:
 if not DEBUG and SECRET_KEY == "local-development-only-insecure-key":
     raise RuntimeError("A secure DJANGO_SECRET_KEY is required for non-debug environments.")
 
+# Secret, configurable Django Admin prefix. This is obscurity only; Django
+# Admin still enforces its own authentication, staff status and permissions.
+# Production must set DJANGO_ADMIN_PATH; development derives a stable value.
+_admin_path_raw = os.getenv("DJANGO_ADMIN_PATH", "")
+if not _admin_path_raw and not DEBUG and sys.argv[1:2] == ["generate_admin_path"]:
+    # Bootstrap exception: the generator command must import settings before
+    # the value it produces can be configured. All other commands still fail.
+    _admin_path_raw = "sdix-bootstrap-generate-admin-path"
+DJANGO_ADMIN_PATH = resolve_admin_path(
+    _admin_path_raw,
+    debug=DEBUG,
+    secret_key=SECRET_KEY,
+)
+del _admin_path_raw
+
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv(
@@ -41,6 +63,48 @@ CSRF_TRUSTED_ORIGINS = [
     for origin in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
     if origin.strip()
 ]
+
+# Mini admin authentication. The mini admin uses its own signed, path-scoped
+# cookie so it never logs the browser into Django Admin and vice versa.
+MINI_ADMIN_SESSION_IDLE_SECONDS = resolve_positive_int(
+    os.getenv("MINI_ADMIN_SESSION_IDLE_SECONDS", "1800"),
+    setting_name="MINI_ADMIN_SESSION_IDLE_SECONDS",
+)
+MINI_ADMIN_SESSION_ABSOLUTE_SECONDS = resolve_positive_int(
+    os.getenv("MINI_ADMIN_SESSION_ABSOLUTE_SECONDS", "28800"),
+    setting_name="MINI_ADMIN_SESSION_ABSOLUTE_SECONDS",
+)
+MINI_ADMIN_LOGIN_MAX_ATTEMPTS = resolve_positive_int(
+    os.getenv("MINI_ADMIN_LOGIN_MAX_ATTEMPTS", "5"),
+    setting_name="MINI_ADMIN_LOGIN_MAX_ATTEMPTS",
+)
+MINI_ADMIN_LOGIN_LOCKOUT_SECONDS = resolve_positive_int(
+    os.getenv("MINI_ADMIN_LOGIN_LOCKOUT_SECONDS", "900"),
+    setting_name="MINI_ADMIN_LOGIN_LOCKOUT_SECONDS",
+)
+MINI_ADMIN_COOKIE_SECURE = os.getenv(
+    "MINI_ADMIN_COOKIE_SECURE", "false" if DEBUG else "true"
+).strip().lower() in {"1", "true", "yes"}
+MINI_ADMIN_COOKIE_SAMESITE = "Lax"
+
+_google_oauth = resolve_google_oauth_config(
+    debug=DEBUG,
+    client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID", ""),
+    client_secret=os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", ""),
+    redirect_uri=os.getenv("GOOGLE_OAUTH_REDIRECT_URI", ""),
+    enabled_raw=os.getenv("MINI_ADMIN_GOOGLE_ENABLED", ""),
+    allowed_domains_raw=os.getenv("MINI_ADMIN_GOOGLE_ALLOWED_DOMAINS", ""),
+    timeout_raw=os.getenv("MINI_ADMIN_GOOGLE_TIMEOUT_SECONDS", "10"),
+    state_seconds_raw=os.getenv("MINI_ADMIN_OAUTH_STATE_SECONDS", "600"),
+)
+MINI_ADMIN_GOOGLE_ENABLED = _google_oauth["enabled"]
+MINI_ADMIN_GOOGLE_ALLOWED_DOMAINS = _google_oauth["allowed_domains"]
+MINI_ADMIN_GOOGLE_TIMEOUT_SECONDS = _google_oauth["timeout_seconds"]
+MINI_ADMIN_OAUTH_STATE_SECONDS = _google_oauth["state_seconds"]
+GOOGLE_OAUTH_CLIENT_ID = _google_oauth["client_id"]
+GOOGLE_OAUTH_CLIENT_SECRET = _google_oauth["client_secret"]
+GOOGLE_OAUTH_REDIRECT_URI = _google_oauth["redirect_uri"]
+del _google_oauth
 
 # Production HTTPS/security controls. Enable HTTPS redirect by default outside
 # development; deployments behind a trusted proxy must configure its SSL header.
@@ -93,6 +157,7 @@ INSTALLED_APPS = [
     "apps.readiness",
     "apps.lineage",
     "apps.transformations",
+    "apps.mini_admin",
 ]
 
 MIDDLEWARE = [
@@ -101,6 +166,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.mini_admin.middleware.MiniAdminAuthMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -128,11 +194,17 @@ ASGI_APPLICATION = "config.asgi.application"
 # Use PostgreSQL when DATABASE_URL is supplied; otherwise retain SQLite
 # for lightweight local development and bootstrap/testing.
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+REDIS_URL = os.getenv("REDIS_URL", "").strip()
 DATABASE_SSL_REQUIRE = os.getenv("DATABASE_SSL_REQUIRE", "true").strip().lower() in {
     "1",
     "true",
     "yes",
 }
+validate_production_infrastructure(
+    debug=DEBUG,
+    database_url=DATABASE_URL,
+    redis_url=REDIS_URL,
+)
 
 if DATABASE_URL:
     database_url_is_postgres = DATABASE_URL.lower().startswith(("postgres://", "postgresql://"))
@@ -152,6 +224,11 @@ else:
         }
     }
 
+# Optional dedicated PostgreSQL database for Django tests.
+DATABASE_TEST_NAME = os.getenv("DATABASE_TEST_NAME", "").strip()
+
+if DATABASE_TEST_NAME:
+    DATABASES["default"].setdefault("TEST", {})["NAME"] = DATABASE_TEST_NAME
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -261,8 +338,7 @@ if DEBUG:
     AUTHENTICATION_CLASSES.insert(2, "rest_framework.authentication.BasicAuthentication")
 
 # Shared cache is required for reliable throttling across multiple workers/instances.
-# Redis is optional for local development; production should configure REDIS_URL.
-REDIS_URL = os.getenv("REDIS_URL", "").strip()
+# Redis is optional only for local development; production fails closed above.
 if REDIS_URL:
     CACHES = {
         "default": {

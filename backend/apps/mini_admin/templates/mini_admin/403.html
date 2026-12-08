@@ -1,0 +1,10 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}Forbidden{% endblock %}
+{% block page_title %}Forbidden{% endblock %}
+{% block content %}
+  <section class="panel panel-narrow">
+    <h2>Access denied</h2>
+    <p class="muted">{{ message|default:"You do not have permission to perform this action." }}</p>
+    <p><a class="button button-quiet" href="{% url 'mini_admin:dashboard' %}">Return to overview</a></p>
+  </section>
+{% endblock %}

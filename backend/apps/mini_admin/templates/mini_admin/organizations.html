@@ -1,0 +1,32 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}Organizations{% endblock %}
+{% block page_title %}Organizations{% endblock %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-header">
+      <h2>{{ paginator.count }} organization{{ paginator.count|pluralize }}</h2>
+    </div>
+    {% if page.object_list %}
+      <table class="table">
+        <thead>
+          <tr><th>Organization</th><th>Slug</th><th>Active members</th><th>Datasets</th><th>Projects</th><th>Created</th></tr>
+        </thead>
+        <tbody>
+          {% for organization in page.object_list %}
+            <tr>
+              <td><a href="{% url 'mini_admin:organization_detail' organization.pk %}">{{ organization.name }}</a></td>
+              <td class="muted small">{{ organization.slug }}</td>
+              <td>{{ organization.active_member_count }}</td>
+              <td>{{ organization.dataset_count }}</td>
+              <td>{{ organization.project_count }}</td>
+              <td class="nowrap">{{ organization.created_at|date:"Y-m-d" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% include "mini_admin/_pagination.html" %}
+    {% else %}
+      <p class="empty">No organizations exist yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}

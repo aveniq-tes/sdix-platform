@@ -1,0 +1,40 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}{{ organization.name }}{% endblock %}
+{% block page_title %}{{ organization.name }}{% endblock %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-header"><h2>Organization</h2></div>
+    <dl class="detail-list">
+      <dt>Name</dt><dd>{{ organization.name }}</dd>
+      <dt>Slug</dt><dd>{{ organization.slug }}</dd>
+      <dt>Created</dt><dd>{{ organization.created_at|date:"Y-m-d H:i:s" }}</dd>
+      <dt>Datasets</dt><dd>{{ dataset_count }}</dd>
+      <dt>Research projects</dt><dd>{{ project_count }}</dd>
+      <dt>Audit events</dt><dd>{{ audit_event_count }}</dd>
+    </dl>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header"><h2>Members</h2></div>
+    {% if memberships %}
+      <table class="table">
+        <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Status</th><th>Joined</th></tr></thead>
+        <tbody>
+          {% for membership in memberships %}
+            <tr>
+              <td><a href="{% url 'mini_admin:user_detail' membership.user.pk %}">{{ membership.user.username }}</a></td>
+              <td>{{ membership.user.email|default:"-" }}</td>
+              <td>{{ membership.get_role_display }}</td>
+              <td>{% if membership.is_active %}<span class="badge badge-ok">Active</span>{% else %}<span class="badge badge-muted">Inactive</span>{% endif %}</td>
+              <td>{{ membership.joined_at|date:"Y-m-d" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">This organization has no members.</p>
+    {% endif %}
+  </section>
+
+  <p><a class="button button-quiet" href="{% url 'mini_admin:organizations' %}">Back to organizations</a></p>
+{% endblock %}

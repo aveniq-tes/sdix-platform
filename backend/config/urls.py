@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import admin
 from django.core.cache import cache
 from django.db import connection
@@ -50,7 +51,10 @@ def health_ready(request):
 health_check = health_live
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    # Django Admin is mounted at a configurable, non-default prefix. This is
+    # obscurity only; admin authentication and permissions are unchanged.
+    path(f"{settings.DJANGO_ADMIN_PATH}/", admin.site.urls),
+    path("mini-admin/", include("apps.mini_admin.urls")),
     path("health/", health_live, name="health"),
     path("health/live/", health_live, name="health-live"),
     path("health/ready/", health_ready, name="health-ready"),

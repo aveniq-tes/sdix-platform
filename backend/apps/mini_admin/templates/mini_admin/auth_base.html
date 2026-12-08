@@ -1,0 +1,21 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Sign in{% endblock %} &middot; SDIX Mini Admin</title>
+  <link rel="stylesheet" href="{% static 'mini_admin/app.css' %}">
+</head>
+<body class="auth-body">
+  <main class="auth-card">
+    <div class="auth-brand">
+      <span class="brand-mark">SDIX</span>
+      <span class="brand-sub">Mini Admin</span>
+    </div>
+    {% block content %}{% endblock %}
+    <p class="auth-footnote">This is a separate administration surface. Signing in here does not sign you in to Django Admin.</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,136 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}{{ target_user.username }}{% endblock %}
+{% block page_title %}{{ target_user.username }}{% endblock %}
+{% block content %}
+  <div class="grid-two">
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Account</h2>
+        {% if target_user.is_active %}
+          <span class="badge badge-ok">Active</span>
+        {% else %}
+          <span class="badge badge-muted">Inactive</span>
+        {% endif %}
+      </div>
+      <dl class="detail-list">
+        <dt>Username</dt><dd>{{ target_user.username }}</dd>
+        <dt>Email</dt><dd>{{ target_user.email|default:"-" }}</dd>
+        <dt>Name</dt><dd>{{ target_user.get_full_name|default:"-" }}</dd>
+        <dt>Staff</dt><dd>{% if target_user.is_staff %}Yes{% else %}No{% endif %}</dd>
+        <dt>Superuser</dt><dd>{% if target_user.is_superuser %}Yes{% else %}No{% endif %}</dd>
+        <dt>Joined</dt><dd>{{ target_user.date_joined|date:"Y-m-d H:i:s" }}</dd>
+        <dt>Last login</dt><dd>{{ target_user.last_login|date:"Y-m-d H:i:s"|default:"Never" }}</dd>
+        <dt>Mini admin access</dt>
+        <dd>
+          {% if target_access.is_manager %}<span class="badge badge-manager">Manager</span>{% endif %}
+          {% if target_access.has_access %}<span class="badge">Access</span>{% endif %}
+          {% if not target_access.has_access and not target_access.is_manager %}<span class="muted small">None</span>{% endif %}
+        </dd>
+        <dt>Django groups</dt>
+        <dd>
+          {% for group in target_user.groups.all %}
+            <span class="badge">{{ group.name }}</span>
+          {% empty %}
+            <span class="muted small">None</span>
+          {% endfor %}
+        </dd>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Manager actions</h2></div>
+      {% if not is_manager %}
+        <p class="muted">Your mini admin role is read-only.</p>
+      {% elif can_manage_target %}
+        <div class="action-stack">
+          {% if target_user.is_active %}
+            <form method="post" action="{% url 'mini_admin:user_action' target_user.pk %}" onsubmit="return confirm('Deactivate this account? The user will be signed out of the mini admin.');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="deactivate">
+              <button type="submit" class="button button-danger">Deactivate account</button>
+            </form>
+          {% else %}
+            <form method="post" action="{% url 'mini_admin:user_action' target_user.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="activate">
+              <button type="submit" class="button button-primary">Activate account</button>
+            </form>
+          {% endif %}
+
+          {% if target_access.has_access %}
+            <form method="post" action="{% url 'mini_admin:user_action' target_user.pk %}" onsubmit="return confirm('Revoke mini admin access from this user?');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="revoke_access">
+              <button type="submit" class="button button-danger">Revoke mini admin access</button>
+            </form>
+          {% else %}
+            <form method="post" action="{% url 'mini_admin:user_action' target_user.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="grant_access">
+              <button type="submit" class="button button-secondary">Grant mini admin access</button>
+            </form>
+          {% endif %}
+        </div>
+      {% else %}
+        <p class="muted">This account cannot be changed here. Managers cannot modify themselves, staff, superusers, or other managers.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="panel-header"><h2>Organization memberships</h2></div>
+    {% if target_memberships %}
+      <table class="table">
+        <thead><tr><th>Organization</th><th>Role</th><th>Status</th><th>Joined</th></tr></thead>
+        <tbody>
+          {% for membership in target_memberships %}
+            <tr>
+              <td><a href="{% url 'mini_admin:organization_detail' membership.organization.pk %}">{{ membership.organization.name }}</a></td>
+              <td>{{ membership.get_role_display }}</td>
+              <td>{% if membership.is_active %}<span class="badge badge-ok">Active</span>{% else %}<span class="badge badge-muted">Inactive</span>{% endif %}</td>
+              <td>{{ membership.joined_at|date:"Y-m-d" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">This user has no organization memberships.</p>
+    {% endif %}
+  </section>
+
+  <div class="grid-two">
+    <section class="panel">
+      <div class="panel-header"><h2>Google identity</h2></div>
+      {% if target_identity %}
+        <dl class="detail-list">
+          <dt>Email</dt><dd>{{ target_identity.email }}</dd>
+          <dt>Linked</dt><dd>{{ target_identity.created_at|date:"Y-m-d H:i:s" }}</dd>
+        </dl>
+      {% else %}
+        <p class="muted">No Google identity is linked. A verified Google sign-in with a matching email will link automatically on first use, provided the account is already authorized.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Recent actions on this account</h2></div>
+      {% if target_events %}
+        <table class="table">
+          <thead><tr><th>When</th><th>Event</th><th>Actor</th></tr></thead>
+          <tbody>
+            {% for event in target_events %}
+              <tr>
+                <td class="nowrap">{{ event.created_at|date:"Y-m-d H:i:s" }}</td>
+                <td><span class="badge">{{ event.event_type }}</span></td>
+                <td>{{ event.actor.username|default:"-" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="empty">No recorded actions.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <p><a class="button button-quiet" href="{% url 'mini_admin:users' %}">Back to users</a></p>
+{% endblock %}

@@ -1,0 +1,68 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}Users{% endblock %}
+{% block page_title %}Users{% endblock %}
+{% block content %}
+  <section class="panel">
+    <form method="get" class="filter-row" role="search">
+      <div class="field field-inline">
+        <label for="{{ form.q.id_for_label }}">Search</label>
+        {{ form.q }}
+      </div>
+      <div class="field field-inline">
+        <label for="{{ form.status.id_for_label }}">Status</label>
+        {{ form.status }}
+      </div>
+      <button type="submit" class="button button-secondary">Filter</button>
+      <a href="{% url 'mini_admin:users' %}" class="button button-quiet">Reset</a>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h2>{{ paginator.count }} user{{ paginator.count|pluralize }}</h2>
+    </div>
+    {% if page.object_list %}
+      <table class="table">
+        <thead>
+          <tr>
+            <th>User</th>
+            <th>Name</th>
+            <th>Status</th>
+            <th>Groups</th>
+            <th>Staff</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for user in page.object_list %}
+            <tr>
+              <td>
+                <a href="{% url 'mini_admin:user_detail' user.pk %}">{{ user.username }}</a>
+                {% if user.email %}<div class="muted small">{{ user.email }}</div>{% endif %}
+              </td>
+              <td>{{ user.get_full_name|default:"-" }}</td>
+              <td>
+                {% if user.is_active %}
+                  <span class="badge badge-ok">Active</span>
+                {% else %}
+                  <span class="badge badge-muted">Inactive</span>
+                {% endif %}
+              </td>
+              <td class="badge-cell">
+                {% if user.access_flags.is_manager %}<span class="badge badge-manager">Manager</span>{% endif %}
+                {% if user.access_flags.has_access %}<span class="badge">Access</span>{% endif %}
+                {% if user.is_superuser %}<span class="badge badge-danger">Superuser</span>{% endif %}
+                {% if not user.access_flags.has_access and not user.access_flags.is_manager %}<span class="muted small">No mini admin access</span>{% endif %}
+              </td>
+              <td>{% if user.is_staff %}<span class="badge">Staff</span>{% else %}<span class="muted small">&mdash;</span>{% endif %}</td>
+              <td class="right"><a class="button button-quiet button-small" href="{% url 'mini_admin:user_detail' user.pk %}">View</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% include "mini_admin/_pagination.html" %}
+    {% else %}
+      <p class="empty">No users match this filter.</p>
+    {% endif %}
+  </section>
+{% endblock %}

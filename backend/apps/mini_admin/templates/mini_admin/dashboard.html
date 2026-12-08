@@ -1,0 +1,64 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}Overview{% endblock %}
+{% block page_title %}Overview{% endblock %}
+{% block content %}
+  <section class="stat-grid">
+    <article class="stat-card">
+      <p class="stat-label">Users</p>
+      <p class="stat-value">{{ user_count }}</p>
+      <p class="stat-note">{{ active_user_count }} active</p>
+    </article>
+    <article class="stat-card">
+      <p class="stat-label">Mini admin accounts</p>
+      <p class="stat-value">{{ mini_admin_user_count }}</p>
+      <p class="stat-note">{{ manager_count }} manager{{ manager_count|pluralize }}</p>
+    </article>
+    <article class="stat-card">
+      <p class="stat-label">Organizations</p>
+      <p class="stat-value">{{ organization_count }}</p>
+      <p class="stat-note">{{ membership_count }} active memberships</p>
+    </article>
+    <article class="stat-card">
+      <p class="stat-label">Datasets</p>
+      <p class="stat-value">{{ dataset_count }}</p>
+      <p class="stat-note">{{ dataset_version_count }} version{{ dataset_version_count|pluralize }}</p>
+    </article>
+    <article class="stat-card">
+      <p class="stat-label">Research projects</p>
+      <p class="stat-value">{{ project_count }}</p>
+      <p class="stat-note">Across all organizations</p>
+    </article>
+    <article class="stat-card">
+      <p class="stat-label">Audit events</p>
+      <p class="stat-value">{{ audit_event_count }}</p>
+      <p class="stat-note">Platform audit log</p>
+    </article>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h2>Recent mini admin activity</h2>
+      <a href="{% url 'mini_admin:activity' %}" class="button button-quiet button-small">View all</a>
+    </div>
+    {% if recent_events %}
+      <table class="table">
+        <thead>
+          <tr><th>When</th><th>Event</th><th>Actor</th><th>Target</th><th>IP</th></tr>
+        </thead>
+        <tbody>
+          {% for event in recent_events %}
+            <tr>
+              <td class="nowrap">{{ event.created_at|date:"Y-m-d H:i:s" }}</td>
+              <td><span class="badge">{{ event.event_type }}</span></td>
+              <td>{{ event.actor.username|default:"-" }}</td>
+              <td>{% if event.target_type %}{{ event.target_type }} {{ event.target_id }}{% else %}&mdash;{% endif %}</td>
+              <td>{{ event.ip_address|default:"-" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No mini admin activity recorded yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}
