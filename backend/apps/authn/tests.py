@@ -104,63 +104,63 @@ class APIKeyAuthenticationTests(TestCase):
 
 
 
-    def test_malformed_key_identifiers_return_401_not_500(self):
-        tokens = (
-            "sdix_api_not-a-uuid.secret",
-            "sdix_api_.secret",
-            f"sdix_api_{'a' * 5000}.secret",
-            "sdix_api_missing-separator",
-        )
-        for token in tokens:
-            with self.subTest(token=token[:40]):
-                response = self.client.get(
-                    f"/api/v1/organizations/{self.org.pk}/datasets/",
-                    HTTP_AUTHORIZATION=f"Bearer {token}",
-                )
-                self.assertEqual(response.status_code, 401)
+ def test_malformed_key_identifiers_return_401_not_500(self):
+     tokens = (
+         "sdix_api_not-a-uuid.secret",
+         "sdix_api_.secret",
+         f"sdix_api_{'a' * 5000}.secret",
+         "sdix_api_missing-separator",
+     )
+     for token in tokens:
+         with self.subTest(token=token[:40]):
+             response = self.client.get(
+                 f"/api/v1/organizations/{self.org.pk}/datasets/",
+                 HTTP_AUTHORIZATION=f"Bearer {token}",
+             )
+             self.assertEqual(response.status_code, 401)
 
-    def test_api_key_last_used_writes_are_rate_limited(self):
-        from datetime import timedelta
-        from django.utils import timezone
+ def test_api_key_last_used_writes_are_rate_limited(self):
+     from datetime import timedelta
+     from django.utils import timezone
 
-        key, token = create_api_key(
-            organization=self.org,
-            user=self.user,
-            name="usage tracking",
-            scopes=["datasets.read"],
-        )
-        url = f"/api/v1/organizations/{self.org.pk}/datasets/"
+     key, token = create_api_key(
+         organization=self.org,
+         user=self.user,
+         name="usage tracking",
+         scopes=["datasets.read"],
+     )
+     url = f"/api/v1/organizations/{self.org.pk}/datasets/"
 
-        first_response = self.client.get(
-            url,
-            HTTP_AUTHORIZATION=f"Bearer {token}",
-        )
-        self.assertEqual(first_response.status_code, 200)
-        key.refresh_from_db()
-        first_used_at = key.last_used_at
-        self.assertIsNotNone(first_used_at)
+     first_response = self.client.get(
+         url,
+         HTTP_AUTHORIZATION=f"Bearer {token}",
+     )
+     self.assertEqual(first_response.status_code, 200)
+     key.refresh_from_db()
+     first_used_at = key.last_used_at
+     self.assertIsNotNone(first_used_at)
 
-        second_response = self.client.get(
-            url,
-            HTTP_AUTHORIZATION=f"Bearer {token}",
-        )
-        self.assertEqual(second_response.status_code, 200)
-        key.refresh_from_db()
-        self.assertEqual(key.last_used_at, first_used_at)
+     second_response = self.client.get(
+         url,
+         HTTP_AUTHORIZATION=f"Bearer {token}",
+     )
+     self.assertEqual(second_response.status_code, 200)
+     key.refresh_from_db()
+     self.assertEqual(key.last_used_at, first_used_at)
 
-        APIKey.objects.filter(pk=key.pk).update(
-            last_used_at=timezone.now() - timedelta(minutes=5)
-        )
-        third_response = self.client.get(
-            url,
-            HTTP_AUTHORIZATION=f"Bearer {token}",
-        )
-        self.assertEqual(third_response.status_code, 200)
-        key.refresh_from_db()
-        self.assertGreater(
-            key.last_used_at,
-            timezone.now() - timedelta(minutes=1),
-        )
+     APIKey.objects.filter(pk=key.pk).update(
+         last_used_at=timezone.now() - timedelta(minutes=5)
+     )
+     third_response = self.client.get(
+         url,
+         HTTP_AUTHORIZATION=f"Bearer {token}",
+     )
+     self.assertEqual(third_response.status_code, 200)
+     key.refresh_from_db()
+     self.assertGreater(
+         key.last_used_at,
+         timezone.now() - timedelta(minutes=1),
+     )
 
 
 class APIKeyThrottleTests(TestCase):

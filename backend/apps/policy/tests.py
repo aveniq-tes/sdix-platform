@@ -164,8 +164,9 @@ class PolicyEngineAPITests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.client.force_authenticate(self.owner)
 
-    def test_sensitive_action_default_denied(self):
-        self.client.force_authenticate(self.external)
+    def test_sensitive_action_default_denied_for_tenant_member(self):
+        # Tenant members may evaluate policy even when no grant exists.
+        self.client.force_authenticate(self.owner)
         response = self.policy("model.train", "model_training")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["allowed"])
