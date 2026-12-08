@@ -1,0 +1,29 @@
+﻿{
+  "name": "SDIX Development Environment",
+  "build": {
+    "context": "..",
+    "dockerfile": "../backend/Dockerfile"
+  },
+  "workspaceFolder": "/app",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/app,type=bind",
+  "overrideCommand": true,
+  "shutdownAction": "stopContainer",
+  "remoteUser": "root",
+  "containerEnv": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONUNBUFFERED": "1",
+    "PYTHONPATH": "/app/backend"
+  },
+  "mounts": [
+    "source=${localWorkspaceFolder}/.env,target=/app/.env,type=bind,readonly"
+  ],
+  "forwardPorts": [8000],
+  "features": {
+    "ghcr.io/devcontainers/features/git:1": {}
+  },
+  "customizations": {
+    "jetbrains": {
+      "backend": "IntelliJ"
+    }
+  }
+}

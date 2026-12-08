@@ -28,6 +28,7 @@ from .dashboard_analytics import (
     DashboardFilterError,
     build_dashboard_analytics,
     build_dashboard_summary,
+    django_admin_analytics_permission,
     django_admin_dashboard_callback,
 )
 
@@ -270,6 +271,14 @@ class DashboardRenderingTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Platform-wide analytics are available only")
         self.assertNotContains(response, "Operational overview")
+        self.assertNotContains(response, "Analytics &amp; Intelligence")
+        self.assertNotContains(response, reverse("admin_analytics"))
+
+        analytics = self.client.get(reverse("admin_analytics"))
+        self.assertEqual(analytics.status_code, 403)
+        self.assertNotContains(
+            analytics, "1. Platform Analytics", status_code=403
+        )
 
 
 class AnalyticsPageAccessTests(TestCase):
@@ -286,9 +295,16 @@ class AnalyticsPageAccessTests(TestCase):
     def test_mini_admin_manager_can_view_filtered_analytics_and_export(self):
         manager = User.objects.create_user(username="mini-manager")
         group, _ = Group.objects.get_or_create(name=MINI_ADMIN_MANAGER_GROUP)
-        manager.groups.add(group)
+        access_group, _ = Group.objects.get_or_create(name=MINI_ADMIN_ACCESS_GROUP)
+        manager.groups.add(access_group, group)
         self._set_mini_admin_cookie(manager)
         today = timezone.localdate().isoformat()
+
+        dashboard = self.client.get(reverse("mini_admin:dashboard"))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertContains(dashboard, "Open Analytics &amp; Intelligence")
+        self.assertContains(dashboard, 'class="button button-primary"')
+        self.assertContains(dashboard, reverse("mini_admin:analytics"))
 
         response = self.client.get(
             reverse("mini_admin:analytics"),
@@ -314,11 +330,17 @@ class AnalyticsPageAccessTests(TestCase):
         user.groups.add(group)
         self._set_mini_admin_cookie(user)
 
+        dashboard = self.client.get(reverse("mini_admin:dashboard"))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertNotContains(dashboard, "Analytics &amp; Intelligence")
+        self.assertNotContains(dashboard, reverse("mini_admin:analytics"))
+
         page = self.client.get(reverse("mini_admin:analytics"))
         export = self.client.get(
             reverse("mini_admin:analytics"), {"format": "csv"}
         )
         self.assertEqual(page.status_code, 403)
+        self.assertNotContains(page, "1. Platform Analytics", status_code=403)
         self.assertEqual(export.status_code, 403)
 
     def test_django_admin_analytics_requires_staff_and_explicit_analytics_role(self):
@@ -335,6 +357,12 @@ class AnalyticsPageAccessTests(TestCase):
         group, _ = Group.objects.get_or_create(name=FULL_DJANGO_ADMIN_GROUP)
         full_admin.groups.add(group)
         self.client.force_login(full_admin)
+
+        dashboard = self.client.get(reverse("admin:index"))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertContains(dashboard, "Open Analytics &amp; Intelligence")
+        self.assertContains(dashboard, 'class="sdix-analytics-button"')
+        self.assertContains(dashboard, reverse("admin_analytics"))
 
         today = timezone.localdate().isoformat()
         response = self.client.get(
@@ -356,6 +384,12 @@ class AnalyticsPageAccessTests(TestCase):
     def test_unfold_navigation_permission_matches_analytics_view_permission(self):
         request = RequestFactory().get("/")
         request.user = AnonymousUser()
-        from .dashboard_analytics import django_admin_analytics_permission
-
         self.assertFalse(django_admin_analytics_permission(request))
+
+        staff = User.objects.create_user(
+            username="unfold-analytics-staff", is_staff=True
+        )
+        group, _ = Group.objects.get_or_create(name=FULL_DJANGO_ADMIN_GROUP)
+        staff.groups.add(group)
+        request.user = staff
+        self.assertTrue(django_admin_analytics_permission(request))

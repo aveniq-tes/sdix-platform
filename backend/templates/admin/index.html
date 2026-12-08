@@ -22,7 +22,7 @@
         <li><span>{% translate "Failed inspections" %}</span><strong class="{% if sdix_dashboard_summary.failed_inspection_count %}sdix-status-critical{% else %}sdix-status-ok{% endif %}">{{ sdix_dashboard_summary.failed_inspection_count }}</strong></li>
       </ul>
       {% if sdix_dashboard_summary.security_event_count_24h %}<p class="sdix-alert" role="alert">{{ sdix_dashboard_summary.security_event_count_24h }} {% translate "failed or denied admin sign-ins were recorded in the last 24 hours." %}</p>{% else %}<p class="sdix-empty">{% translate "No failed or denied admin sign-ins were recorded in the last 24 hours." %}</p>{% endif %}
-      <a class="sdix-analytics-link" href="{% url 'admin_analytics' %}">{% translate "Open Analytics &amp; Intelligence" %}</a>
+      <a class="sdix-analytics-button" href="{% url 'admin_analytics' %}">{% translate "Open Analytics &amp; Intelligence" %}</a>
     </section>
 
     <section class="sdix-panel" aria-labelledby="sdix-recent-admin-title">

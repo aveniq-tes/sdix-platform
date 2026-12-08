@@ -111,8 +111,9 @@
 .sdix-dashboard-indicators li { align-items: center; background: #f8fafc; border: 1px solid #d5dbe5; border-radius: 6px; color: #263248; display: flex; justify-content: space-between; padding: .7rem; }
 .sdix-status-ok { color: #166534; }
 .sdix-status-critical { color: #991b1b; }
-.sdix-analytics-link { background: #1d4ed8; border-radius: 6px; color: #fff !important; display: inline-block; font-weight: 700; margin-top: .5rem; padding: .65rem .9rem; text-decoration: none !important; }
-.sdix-analytics-link:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
+.sdix-analytics-button { background: #1d4ed8; border-radius: 6px; color: #fff !important; display: inline-block; font-weight: 700; margin-top: .5rem; padding: .65rem .9rem; text-decoration: none !important; }
+.sdix-analytics-button:hover { background: #1e40af; }
+.sdix-analytics-button:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
 @keyframes analytics-spin { to { transform: rotate(360deg); } }
 @media (max-width: 760px) {
   .analytics-filter > div { flex: 1 1 100%; }

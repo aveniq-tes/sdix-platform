@@ -55,6 +55,48 @@ python backend/manage.py mini_admin_access <username> --revoke
 The command never creates users. Add `--full-admin` to also add the
 informational `Full Django Admin Access` group.
 
+## Analytics & Intelligence access
+
+The detailed Analytics & Intelligence report has a dedicated page in each
+admin surface. Use the deployment's configured path segments to open it:
+
+- Mini Admin: `https://<application-host>/<MINI_ADMIN_PATH>/analytics/`
+- Django Admin: `https://<application-host>/<DJANGO_ADMIN_PATH>/analytics/`
+
+Do not replace these placeholders with secret path values in tickets, chat,
+public documentation or source control. Operators should retrieve the current
+values from the deployment secret manager and share the resulting URLs only
+with authorized administrators through an approved private channel.
+
+Mini Admin analytics requires an active user in the `Mini Admin Manager`
+group. Grant that access to an existing account with:
+
+```bash
+python backend/manage.py mini_admin_access <username> --manager
+```
+
+Django Admin analytics requires an active staff account that is either a
+superuser or a member of `Full Django Admin Access`. The group is only an
+analytics access marker: it does not set `is_staff`, make a user a superuser,
+or grant other Django Admin model permissions. Grant the marker to an existing
+account with:
+
+```bash
+python backend/manage.py mini_admin_access <username> --full-admin
+```
+
+To provision one existing account for both analytics pages, the command can
+grant both groups together with `--manager --full-admin`. It does not create
+users or change staff/superuser status; those must be managed separately using
+the approved Django account-provisioning process. Use `--revoke` with the
+relevant options to remove the corresponding groups.
+
+Pushing `feat/private-object-storage` to GitHub updates the branch but does not
+by itself deploy the application. Confirm that the release/deployment process
+has deployed commit `abd9a17` (or a later commit containing the analytics
+feature) before troubleshooting the page as missing. Deploy the application's
+static assets through the normal release process when required.
+
 ## Authentication
 
 ### Username or email plus password

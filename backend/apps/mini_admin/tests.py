@@ -183,6 +183,18 @@ class AdminUrlTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse("admin:login"), response.url)
 
+    def test_analytics_routes_follow_configured_admin_paths(self):
+        self.assertTrue(
+            reverse("mini_admin:analytics")
+            == f"/{settings.MINI_ADMIN_PATH}/analytics/",
+            "Mini Admin analytics must use MINI_ADMIN_PATH.",
+        )
+        self.assertTrue(
+            reverse("admin_analytics")
+            == f"/{settings.DJANGO_ADMIN_PATH}/analytics/",
+            "Django Admin analytics must use DJANGO_ADMIN_PATH.",
+        )
+
     def test_admin_login_page_loads_at_custom_path(self):
         response = self.client.get(reverse("admin:login"))
         self.assertEqual(response.status_code, 200)
