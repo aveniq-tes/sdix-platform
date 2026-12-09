@@ -24,7 +24,7 @@ The current implementation is a modular Django/DRF monolith. Keep that shape whi
 | Research execution | `research_execution` immutable environment/execution/attempt/event records; queue endpoint | Queue is intentionally not dispatched. No executor, lease protocol, sandbox, artifact result intake, or code execution. Keep disabled as a runnable-code feature. |
 | Developer platform | DRF APIs, scoped API keys, health endpoints, OpenLineage ingestion | No published API contract/versioning lifecycle, SDK, webhooks, connector registry, or external DB workspace. |
 | AI Control Plane | Design proposal in `docs/architecture/agent-governance.md` | No agent/task/tool/model registry, provider execution, budgets, human-approval orchestration, or AI evaluation service. |
-| Analytics, discovery, exchange | Existing readiness/passport and research foundations | No shared analytics studio, discovery catalogue, rights-aware acquisition, exchange workflow, or public listing. |
+| Analytics, discovery, exchange | Organization-scoped intake, readiness drill-down and trust/evidence analytics API and manager page over live authoritative records; existing readiness/passport and research foundations | No shared analytics studio, warehouse, discovery catalogue, rights-aware acquisition, exchange workflow, or public listing. Lineage and governance analytics remain planned. |
 | National data collaboration | No domain application or statistical disclosure system found | Future domain requiring programme purpose, contributor agreements, federated computation, output disclosure checks, and institutional governance. |
 
 ## Canonical domain boundaries

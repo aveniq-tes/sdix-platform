@@ -20,6 +20,10 @@
         <dt>Superuser</dt><dd>{% if target_user.is_superuser %}Yes{% else %}No{% endif %}</dd>
         <dt>Joined</dt><dd>{{ target_user.date_joined|date:"Y-m-d H:i:s" }}</dd>
         <dt>Last login</dt><dd>{{ target_user.last_login|date:"Y-m-d H:i:s"|default:"Never" }}</dd>
+        <dt>Administrative MFA</dt>
+        <dd>
+          {% if target_mfa_device %}{{ target_mfa_device.get_state_display }}{% else %}<span class="muted small">Not enrolled</span>{% endif %}
+        </dd>
         <dt>Mini admin access</dt>
         <dd>
           {% if target_access.is_manager %}<span class="badge badge-manager">Manager</span>{% endif %}
@@ -68,6 +72,22 @@
               {% csrf_token %}
               <input type="hidden" name="action" value="grant_access">
               <button type="submit" class="button button-secondary">Grant mini admin access</button>
+            </form>
+          {% endif %}
+
+          {% if target_mfa_device and target_mfa_device.state != "disabled" %}
+            <form method="post" action="{% url 'mini_admin:user_action' target_user.pk %}" onsubmit="return confirm('Reset this user’s administrative MFA? Existing admin sessions will be invalidated.');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="reset_mfa">
+              <label for="mfa-reset-reason">Reason for MFA reset</label>
+              <select id="mfa-reset-reason" name="reason" required>
+                <option value="">Select a reason</option>
+                <option value="lost_device">Authenticator device lost</option>
+                <option value="suspected_compromise">Suspected compromise</option>
+                <option value="user_request">User request</option>
+                <option value="other">Other approved reason</option>
+              </select>
+              <button type="submit" class="button button-danger">Reset administrative MFA</button>
             </form>
           {% endif %}
         </div>

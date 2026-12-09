@@ -165,6 +165,24 @@ class InspectionAPITests(TestCase):
   response=self.client.post(f'/api/v1/findings/{finding.pk}/reviews/',{'status':'acknowledged','rationale':'Reviewed'},format='json')
   self.assertEqual(response.status_code,201)
 
+ def test_auditor_can_submit_finding_review_as_explicit_review_action(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  run=self.start_run();finding=Finding.objects.filter(run_id=run.data['id']).first()
+  if finding is None:
+   finding=Finding.objects.create(run_id=run.data['id'],code='review.test',category='test',severity='low',title='Review finding',description='Auditor review test')
+  auditor=User.objects.create_user(username='inspection-auditor',password='Strong-password-123')
+  Membership.objects.create(organization=self.org,user=auditor,role=Membership.Role.AUDITOR)
+  self.client.force_authenticate(auditor)
+
+  response=self.client.post(
+   f'/api/v1/findings/{finding.pk}/reviews/',
+   {'status':'acknowledged','rationale':'Auditor reviewed this finding.'},
+   format='json',
+  )
+
+  self.assertEqual(response.status_code,201)
+  self.assertEqual(response.data['reviewer'],'inspection-auditor')
+
  def test_duplicate_finding_code_is_rejected_by_database_constraint(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
   run=self.start_run()
@@ -194,6 +212,30 @@ class InspectionAPITests(TestCase):
   self.assertEqual(result,'completed')
   self.assertEqual(run.state,InspectionRun.State.COMPLETED)
   self.assertEqual(run.attempt_count,2)
+
+ def test_duplicate_delivery_after_completion_does_not_repeat_inspection(self):
+  artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)
+  with patch('apps.inspection.tasks.execute_inspection_task.apply_async'):
+   response=self.client.post(f'/api/v1/datasets/{self.dataset.pk}/versions/{self.version.pk}/inspection-runs/',{},format='json')
+  run=InspectionRun.objects.get(pk=response.data['id'])
+  summary={
+   'format':'csv',
+   'record_count':1,
+   'verified_sha256':artifact.checksum_sha256,
+   'verified_byte_size':artifact.byte_size,
+  }
+  finding={'code':'duplicate.delivery','category':'test','severity':'low','title':'Once','description':'Persist once'}
+
+  with patch('apps.inspection.services.inspect_artifact',return_value=(summary,[finding])) as inspect:
+   first=execute_inspection_task.run(str(run.pk))
+   second=execute_inspection_task.run(str(run.pk))
+
+  run.refresh_from_db()
+  self.assertEqual(first,InspectionRun.State.COMPLETED)
+  self.assertEqual(second,InspectionRun.State.COMPLETED)
+  self.assertEqual(run.attempt_count,1)
+  self.assertEqual(Finding.objects.filter(run=run,code='duplicate.delivery').count(),1)
+  inspect.assert_called_once()
 
  def test_stale_worker_cannot_complete_after_lease_is_reclaimed(self):
   artifact=self.upload(b'a,b\n1,2\n');self.mark_clean(artifact)

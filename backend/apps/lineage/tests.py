@@ -1,5 +1,6 @@
 
 import uuid
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -105,6 +106,33 @@ class OpenLineageIngestTests(TestCase):
         self.assertNotIn("must not persist", summary)
         self.assertNotIn("email", summary)
         self.assertIn("testFacet", summary)
+
+    def test_oversized_json_is_rejected_before_serializer_validation(self):
+        payload = {
+            **self.payload,
+            "oversized_field": "x" * settings.SDIX_MAX_JSON_BODY_BYTES,
+        }
+        response = self.client.post(
+            self.event_url,
+            payload,
+            format="json",
+            HTTP_X_SDIX_ORGANIZATION_ID=str(self.org.pk),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(LineageEvent.objects.exists())
+
+    def test_malformed_json_is_returned_as_a_client_error(self):
+        response = self.client.generic(
+            "POST",
+            self.event_url,
+            data=b'{"eventType":',
+            content_type="application/json",
+            HTTP_X_SDIX_ORGANIZATION_ID=str(self.org.pk),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(LineageEvent.objects.exists())
 
     def test_duplicate_event_is_idempotent(self):
         first = self.client.post(

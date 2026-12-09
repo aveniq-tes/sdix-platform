@@ -45,6 +45,68 @@ class MiniAdminIdentity(models.Model):
         return f"{self.email} -> {self.user_id}"
 
 
+class AdminMFADevice(models.Model):
+    class State(models.TextChoices):
+        PENDING = "pending", "Pending confirmation"
+        CONFIRMED = "confirmed", "Confirmed"
+        DISABLED = "disabled", "Disabled"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="admin_mfa_device",
+    )
+    encrypted_secret = models.BinaryField()
+    state = models.CharField(
+        max_length=16,
+        choices=State.choices,
+        default=State.PENDING,
+        db_index=True,
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_accepted_timestep = models.PositiveBigIntegerField(null=True, blank=True)
+    credential_version = models.PositiveBigIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Administrative MFA for user {self.user_id} ({self.state})"
+
+
+class AdminMFARecoveryCode(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    device = models.ForeignKey(
+        AdminMFADevice,
+        on_delete=models.CASCADE,
+        related_name="recovery_codes",
+    )
+    code_digest = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["device", "code_digest"],
+                name="mini_admin_mfa_device_digest_uniq",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["device", "consumed_at"],
+                name="mini_admin_mfa_recovery_idx",
+            )
+        ]
+
+    def __str__(self):
+        return f"Recovery code for administrative MFA device {self.device_id}"
+
+
 class MiniAdminAuditLog(models.Model):
     """Append-only record of sensitive mini admin and authentication actions."""
 

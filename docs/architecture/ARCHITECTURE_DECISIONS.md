@@ -58,3 +58,12 @@ This ledger records repository-level decisions and the evidence behind them. New
 - **Context:** The checked-out branch has modified and untracked files, including local `.env` files; its associated PR is already merged.
 - **Decision:** Do not reset/switch/stage/commit/push or edit the unrelated local files. Documentation work stays scoped to architecture documents.
 - **Consequences:** Any future code publication requires a reviewed, separate change set and fresh branch/PR intent; secrets must never enter it.
+
+## ADR-009: Organization-scoped analytics read live authoritative records
+
+- **Status:** Accepted and implemented for intake analytics and Phase 3 readiness drill-down and trust/evidence analytics; lineage and governance analytics planned.
+- **Context:** The existing mini-admin/Django Admin analytics are platform-wide and restricted to platform operators. Organizations need operational intelligence over their own intake without a second source of business truth, a warehouse, or duplicated domain rules.
+- **Decision:** Serve organization-scoped analytics from bounded, server-side PostgreSQL aggregations over the authoritative domain tables. Enforce tenant isolation through the ownership chain and active membership, require an allowlisted purpose, and expose metric definitions, reporting periods, freshness and explicit empty/partial states. Do not add an analytics database, warehouse, event bus, materialized view or snapshot until measured cost or a confirmed freshness requirement justifies it. Never recompute readiness, policy, evidence or lineage rules inside analytics; read recorded outcomes instead.
+- **Alternatives:** (a) extend the platform-wide admin analytics with per-tenant filters — rejected because it conflates platform-operator and tenant scopes; (b) introduce a warehouse/OLAP store — rejected as premature duplication; (c) build frontend-only aggregation — rejected as insecure and unauditable.
+- **Consequences:** Analytics payloads stay aggregate-only and bounded (366 days, capped buckets, dedicated throttle). A future materialized view is permitted only if it remains organization-scoped and rebuildable from authoritative records, and only after explicit review. Caching is optional, disabled by default, and reports cache state in the freshness block.
+- **Evidence:** `docs/architecture/TRUST_INTELLIGENCE_ANALYTICS.md`, `backend/apps/analytics/`, `backend/apps/mini_admin/views.py`.

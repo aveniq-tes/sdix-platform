@@ -1,0 +1,10 @@
+{% extends "mini_admin/auth_base.html" %}
+{% block title %}Save recovery codes{% endblock %}
+{% block content %}
+  <h1 class="auth-title">Save your recovery codes</h1>
+  <div class="alert alert-warning" role="alert">These codes are shown once. Store them in an approved password manager. Each code can be used one time.</div>
+  <ul class="mfa-recovery-codes">
+    {% for code in recovery_codes %}<li><code>{{ code }}</code></li>{% endfor %}
+  </ul>
+  <a class="button button-primary" href="{{ next }}">Continue to Mini Admin</a>
+{% endblock %}

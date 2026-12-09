@@ -18,8 +18,10 @@ USER_ACTIONS = {
 
 
 @transaction.atomic
-def apply_mini_admin_user_action(*, actor, target, action, request=None):
-    if action not in USER_ACTIONS:
+def apply_mini_admin_user_action(
+    *, actor, target, action, request=None, reason=""
+):
+    if action not in USER_ACTIONS and action != "reset_mfa":
         raise ValidationError("Unsupported mini admin user action.")
     if actor is None:
         raise PermissionDenied("An active mini admin manager is required.")
@@ -28,6 +30,17 @@ def apply_mini_admin_user_action(*, actor, target, action, request=None):
     target = User.objects.select_for_update().get(pk=target.pk)
     if not is_mini_admin_manager(actor) or not can_manage_target(actor, target):
         raise PermissionDenied("You cannot change this account.")
+
+    if action == "reset_mfa":
+        from .mfa import reset_or_disable
+
+        reset_or_disable(
+            user=target,
+            actor=actor,
+            reason=reason,
+            request=request,
+        )
+        return target
 
     event_type, enabled = USER_ACTIONS[action]
     if action in {"activate", "deactivate"}:

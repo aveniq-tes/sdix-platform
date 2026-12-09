@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from config.fields import BoundedJSONField
 
 from apps.policy.models import AccessGrant
 
@@ -15,9 +16,27 @@ class TransformationProposalCreateSerializer(serializers.Serializer):
     finding_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, max_length=20)
     evidence_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, max_length=20)
     operation = serializers.ChoiceField(choices=TransformationProposal.Operation.choices)
-    parameters = serializers.DictField(required=False, default=dict)
+    parameters = BoundedJSONField(
+        required=False,
+        default=dict,
+        max_bytes=4096,
+        max_nodes=100,
+        max_depth=4,
+        max_container_items=30,
+        max_string_length=1024,
+        require_object=True,
+    )
     purpose = serializers.ChoiceField(choices=AccessGrant.Purpose.choices)
-    target_scope = serializers.DictField(required=False, default=lambda: {"kind": "entire_dataset"})
+    target_scope = BoundedJSONField(
+        required=False,
+        default=lambda: {"kind": "entire_dataset"},
+        max_bytes=1024,
+        max_nodes=20,
+        max_depth=3,
+        max_container_items=10,
+        max_string_length=256,
+        require_object=True,
+    )
 
     def validate(self, attrs):
         if attrs["parameters"]:

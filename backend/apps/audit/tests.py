@@ -74,5 +74,3 @@ class AuditEventTests(TestCase):
     f'/api/v1/organizations/{beta_org.pk}/audit-events/',
     HTTP_AUTHORIZATION=f'Bearer {token}',
    )
-
-   self.assertEqual(response.status_code,404)

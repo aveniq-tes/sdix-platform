@@ -4,6 +4,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.authn.services import create_api_key
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.organizations.models import Membership, Organization
 from apps.projects.models import ProjectDataset, ResearchProject
@@ -193,3 +194,88 @@ class ResearchActivityAPITests(TestCase):
             activity.save()
         with self.assertRaises(ValidationError):
             activity.delete()
+
+    def test_scoped_api_key_can_access_same_project_activity(self):
+        _, token = create_api_key(
+            organization=self.organization,
+            user=self.owner,
+            name="research activity key",
+            scopes=["projects.read", "projects.write"],
+        )
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        listing = self.client.get(self.url)
+        created = self.client.post(
+            self.url,
+            {
+                "activity_type": "note",
+                "title": "API-key research note",
+                "content": "A tenant-scoped API-key request.",
+                "details": {},
+                "occurred_at": timezone.now().isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.data["recorded_by"], self.owner.username)
+
+    def test_api_key_cannot_read_activity_in_another_organization(self):
+        foreign_org = Organization.objects.create(
+            name="Foreign Activity Lab",
+            slug="foreign-activity-lab",
+        )
+        Membership.objects.create(
+            organization=foreign_org,
+            user=self.owner,
+            role=Membership.Role.OWNER,
+        )
+        foreign_project = ResearchProject.objects.create(
+            organization=foreign_org,
+            title="Foreign activity project",
+            created_by=self.owner,
+        )
+        _, token = create_api_key(
+            organization=self.organization,
+            user=self.owner,
+            name="organization-bound activity key",
+            scopes=["projects.read"],
+        )
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        response = self.client.get(
+            f"/api/v1/projects/{foreign_project.pk}/activities/"
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_membership_removal_hides_activities_and_auditor_demotion_blocks_writes(self):
+        Membership.objects.filter(
+            organization=self.organization,
+            user=self.owner,
+        ).update(is_active=False)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+        Membership.objects.filter(
+            organization=self.organization,
+            user=self.owner,
+        ).update(is_active=True, role=Membership.Role.AUDITOR)
+        response = self.client.post(
+            self.url,
+            {
+                "activity_type": "note",
+                "title": "Auditor write attempt",
+                "content": "Must remain read-only.",
+                "details": {},
+                "occurred_at": timezone.now().isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(
+            ResearchActivity.objects.filter(title="Auditor write attempt").exists()
+        )

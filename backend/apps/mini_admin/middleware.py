@@ -124,6 +124,7 @@ class DjangoAdminSecurityMiddleware:
                     (cache.get(key) or 0) >= settings.DJANGO_ADMIN_LOGIN_MAX_ATTEMPTS
                     for key in cache_keys
                 ):
+                    self._audit_login(request, "django_admin_login_locked")
                     return HttpResponse(
                         "Too many sign-in attempts. Try again later.", status=429
                     )
@@ -144,29 +145,30 @@ class DjangoAdminSecurityMiddleware:
                     cache.delete_many(cache_keys)
                 except Exception:
                     pass
-                self._audit_login(
-                    request,
-                    "django_admin_login_success",
-                    getattr(request, "user", None),
-                )
 
         if not request.path.startswith(self.admin_paths):
-            return response
-        if response.status_code >= 400:
             return response
 
         user = getattr(request, "user", None)
         if not getattr(user, "is_authenticated", False):
             return response
 
-        now = int(time.time())
-        if login_attempt and response.status_code in {301, 302, 303, 307, 308}:
-            request.session[self.SESSION_STARTED_AT] = now
-            request.session[self.SESSION_LAST_ACTIVITY] = now
-            request.session.set_expiry(settings.DJANGO_ADMIN_SESSION_ABSOLUTE_SECONDS)
-            request.session.modified = True
+        from .mfa import MFA_SESSION_VERSION_KEY, confirmed_credential_version
+
+        session_version = request.session.get(MFA_SESSION_VERSION_KEY)
+        current_version = confirmed_credential_version(user)
+        if (
+            not isinstance(session_version, int)
+            or current_version is None
+            or session_version != current_version
+        ):
+            logout(request)
+            return HttpResponseRedirect(reverse("django_admin_mfa_login"))
+
+        if response.status_code >= 400:
             return response
 
+        now = int(time.time())
         started_at = request.session.get(self.SESSION_STARTED_AT, now)
         last_activity = request.session.get(self.SESSION_LAST_ACTIVITY, now)
         session_expired = (

@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from config.fields import BoundedJSONField
 
 from .models import ResearchActivity
 
@@ -28,6 +29,16 @@ class ResearchActivitySerializer(serializers.ModelSerializer):
     dataset_version_id = serializers.UUIDField(required=False, allow_null=True)
     inspection_run_id = serializers.UUIDField(required=False, allow_null=True)
     supersedes_id = serializers.UUIDField(required=False, allow_null=True)
+    details = BoundedJSONField(
+        max_bytes=16 * 1024,
+        max_nodes=512,
+        max_depth=8,
+        max_container_items=100,
+        max_string_length=4096,
+        required=False,
+        default=dict,
+        require_object=True,
+    )
 
     class Meta:
         model = ResearchActivity

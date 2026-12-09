@@ -261,6 +261,21 @@ class ExecutionQueueControlPlaneTests(ResearchExecutionPlanningTests):
         self.assertEqual(second.status_code, 400)
         self.assertEqual(ExecutionAttempt.objects.filter(execution=execution).count(), 1)
 
+    def test_queue_request_rejects_structurally_invalid_purpose_values(self):
+        from .models import ExecutionAttempt
+
+        execution = self.create_planned_execution()
+        url = f"/api/v1/projects/{self.project.pk}/executions/{execution.pk}/queue/"
+
+        for purpose in (["research_analysis"], {"value": "research_analysis"}, "unsupported"):
+            with self.subTest(purpose=purpose):
+                response = self.client.post(url, {"purpose": purpose}, format="json")
+                self.assertEqual(response.status_code, 400)
+
+        execution.refresh_from_db()
+        self.assertEqual(execution.state, ResearchExecution.State.PLANNED)
+        self.assertFalse(ExecutionAttempt.objects.filter(execution=execution).exists())
+
     def test_queue_and_attempt_roll_back_if_audit_event_persistence_fails(self):
         from .models import ExecutionAttempt, ExecutionEvent
         execution = self.create_planned_execution()

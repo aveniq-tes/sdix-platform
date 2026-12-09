@@ -1,0 +1,12 @@
+{% extends "admin/mfa_base.html" %}
+{% load i18n %}
+{% block title %}{{ title }} | {{ site_title }}{% endblock %}
+{% block content %}
+  <div id="content-main">
+    <p class="errornote" role="alert">{% translate "These codes are shown once. Store them in an approved password manager. Each code can be used one time." %}</p>
+    <ul class="mfa-recovery-codes">
+      {% for code in recovery_codes %}<li><code>{{ code }}</code></li>{% endfor %}
+    </ul>
+    <p><a class="button" href="{{ next }}">{% translate "Continue to Django Admin" %}</a></p>
+  </div>
+{% endblock %}

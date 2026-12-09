@@ -4,8 +4,15 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import serializers
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, close_old_connections, connection, transaction
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    close_old_connections,
+    connection,
+    transaction,
+)
 from django.test import TestCase, TransactionTestCase
 import threading
 from time import monotonic
@@ -25,6 +32,7 @@ from .models import (
     GrantLifecycleManager,
     GrantLifecycleQuerySet,
     PolicyDecision,
+    PolicyChangeSimulation,
 )
 from .services import (
     change_grant_lifecycle,
@@ -88,6 +96,7 @@ def _join_competing_operation(test_case, worker, timeout=5):
 
 class PolicyEngineAPITests(TestCase):
     def setUp(self):
+        cache.clear()
         self.owner = User.objects.create_user(username="policy-owner", password="Strong-password-123")
         self.admin = User.objects.create_user(username="policy-admin", password="Strong-password-123")
         self.external = User.objects.create_user(username="grantee", password="Strong-password-123")
@@ -112,6 +121,18 @@ class PolicyEngineAPITests(TestCase):
             body,
             format="json",
         )
+
+    def test_decisions_pin_the_active_policy_revision(self):
+        decision = evaluate_access(
+            actor=self.owner,
+            dataset=self.dataset,
+            action="model.train",
+            purpose="model_training",
+            dataset_version=self.version,
+        )
+
+        self.assertEqual(decision.policy_version, policy_services.POLICY_VERSION)
+        self.assertFalse(decision.allowed)
 
     def simulate(self, subject_user, action="model.train", purpose="model_training", version=None):
         body = {
@@ -171,6 +192,32 @@ class PolicyEngineAPITests(TestCase):
         self.assertFalse(response.data["allowed"])
         self.assertEqual(response.data["reason_code"], "matching_active_grant_required")
         self.assertTrue(response.data["explanation"])
+
+    def test_external_session_user_gets_only_audited_policy_decision(self):
+        self.client.force_authenticate(self.external)
+        decision_count = PolicyDecision.objects.count()
+        audit_count = AuditEvent.objects.filter(event_type="policy.decision").count()
+
+        response = self.client.post(
+            f"/api/v1/datasets/{self.dataset.pk}/policy-checks/",
+            {
+                "action": "model.train",
+                "purpose": "model_training",
+                "dataset_version": str(self.version.pk),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["allowed"])
+        self.assertIsNone(response.data["matched_grant_id"])
+        self.assertNotIn("dataset", response.data)
+        self.assertNotIn("dataset_id", response.data)
+        self.assertEqual(PolicyDecision.objects.count(), decision_count + 1)
+        self.assertEqual(
+            AuditEvent.objects.filter(event_type="policy.decision").count(),
+            audit_count + 1,
+        )
 
     def test_policy_decision_rolls_back_if_audit_event_persistence_fails(self):
         before = PolicyDecision.objects.count()
@@ -1320,6 +1367,7 @@ class PolicyTenantSecurityTests(TestCase):
     def setUp(self):
         from apps.authn.services import create_api_key
 
+        cache.clear()
         self.user = User.objects.create_user(
             username="policy-multi-org",
             password="Strong-password-123",
@@ -1766,3 +1814,109 @@ class PolicyGrantScopeSerializationConcurrencyTests(TransactionTestCase):
             ).count(),
             1,
         )
+
+
+@unittest.skipUnless(
+    connection.vendor == "postgresql",
+    "PostgreSQL policy history trigger regression",
+)
+class PolicyHistoryDatabaseGuardTests(TransactionTestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="pg-history-owner")
+        self.approver = User.objects.create_user(username="pg-history-approver")
+        self.subject = User.objects.create_user(username="pg-history-subject")
+        self.org = Organization.objects.create(
+            name="Policy history org", slug="policy-history-org"
+        )
+        Membership.objects.create(
+            organization=self.org, user=self.owner, role=Membership.Role.OWNER
+        )
+        Membership.objects.create(
+            organization=self.org, user=self.approver, role=Membership.Role.ADMIN
+        )
+        Membership.objects.create(
+            organization=self.org, user=self.subject, role=Membership.Role.MEMBER
+        )
+        self.dataset = Dataset.objects.create(
+            organization=self.org, name="Policy history dataset", created_by=self.owner
+        )
+        self.version = DatasetVersion.objects.create(
+            dataset=self.dataset, version_number=1, created_by=self.owner
+        )
+        evidence = EvidenceItem.objects.create(
+            organization=self.org,
+            dataset=self.dataset,
+            dataset_version=self.version,
+            kind="agreement_reference",
+            title="Policy history evidence",
+            created_by=self.owner,
+        )
+        self.grant = create_grant(
+            organization=self.org,
+            actor=self.owner,
+            dataset=self.dataset,
+            dataset_version=self.version,
+            subject_user=self.subject,
+            action="model.train",
+            purpose="model_training",
+            basis="Policy history test",
+            evidence_item=evidence,
+        )
+        self.grant_event = change_grant_lifecycle(
+            grant=self.grant,
+            event_type=GrantEvent.EventType.APPROVED,
+            actor=self.approver,
+            reason="Approved for immutable-history test",
+        )
+        self.decision = evaluate_access(
+            actor=self.subject,
+            dataset=self.dataset,
+            action="model.train",
+            purpose="model_training",
+            dataset_version=self.version,
+        )
+        self.simulation = PolicyChangeSimulation.objects.create(
+            organization=self.org,
+            dataset=self.dataset,
+            requested_by=self.owner,
+            operation=PolicyChangeSimulation.Operation.REVOKE,
+            target_grant=self.grant,
+            action="model.train",
+            purpose="model_training",
+            snapshot={"summary": {"access_removed": 1}},
+        )
+
+    def test_direct_sql_cannot_mutate_grants_or_policy_history(self):
+        statements = (
+            (
+                "UPDATE policy_accessgrant SET basis = %s WHERE id = %s",
+                ["tampered", self.grant.pk],
+            ),
+            (
+                "UPDATE policy_grantevent SET reason = %s WHERE id = %s",
+                ["tampered", self.grant_event.pk],
+            ),
+            (
+                "UPDATE policy_policydecision SET explanation = %s WHERE id = %s",
+                ["tampered", self.decision.pk],
+            ),
+            (
+                "UPDATE policy_policychangesimulation "
+                "SET snapshot = %s::jsonb WHERE id = %s",
+                [json.dumps({"tampered": True}), self.simulation.pk],
+            ),
+        )
+        for sql, params in statements:
+            with self.subTest(sql=sql), self.assertRaises(DatabaseError):
+                with transaction.atomic():
+                    with connection.cursor() as cursor:
+                        cursor.execute(sql, params)
+
+        self.grant.refresh_from_db()
+        self.grant_event.refresh_from_db()
+        self.decision.refresh_from_db()
+        self.simulation.refresh_from_db()
+        self.assertEqual(self.grant.basis, "Policy history test")
+        self.assertEqual(self.grant_event.reason, "Approved for immutable-history test")
+        self.assertNotEqual(self.decision.explanation, "tampered")
+        self.assertEqual(self.simulation.snapshot, {"summary": {"access_removed": 1}})

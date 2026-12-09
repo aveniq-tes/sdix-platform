@@ -40,7 +40,9 @@ from .google_oauth import (
     resolve_authorized_user,
     validate_id_token,
 )
-from .models import MiniAdminAuditLog, MiniAdminIdentity
+from .models import AdminMFADevice, MiniAdminAuditLog, MiniAdminIdentity
+from .mfa import MFA_RESET_REASONS
+from .mfa_views import start_mfa_challenge
 from .permissions import (
     can_manage_target,
     can_open_django_admin,
@@ -133,16 +135,19 @@ def login_view(request):
             else:
                 clear_login_failures(request, submitted_identifier)
                 _audit(
-                    "login_success",
+                    "login_primary_success",
                     actor=user,
                     target=user,
                     target_type="user",
                     request=request,
-                    metadata={"outcome": "allowed"},
+                    metadata={"outcome": "allowed", "factor": "password"},
                 )
-                response = redirect(next_url or "mini_admin:dashboard")
-                issue_mini_admin_cookie(response, user)
-                return response
+                return start_mfa_challenge(
+                    request,
+                    user,
+                    "mini_admin",
+                    next_url=next_url,
+                )
         else:
             error = "Enter your username or email and password."
 
@@ -384,6 +389,7 @@ def user_detail(request, pk):
             "organization"
         ).order_by("organization__name"),
         target_identity=MiniAdminIdentity.objects.filter(user=target).first(),
+        target_mfa_device=AdminMFADevice.objects.filter(user=target).first(),
         target_events=MiniAdminAuditLog.objects.filter(
             target_type="user", target_id=str(target.pk)
         ).select_related("actor")[:10],
@@ -397,6 +403,7 @@ USER_ACTIONS = {
     "deactivate": "user_deactivated",
     "grant_access": "access_granted",
     "revoke_access": "access_revoked",
+    "reset_mfa": "admin_mfa_reset",
 }
 
 
@@ -407,6 +414,9 @@ def user_action(request, pk):
     action = (request.POST.get("action") or "").strip()
     if action not in USER_ACTIONS:
         return HttpResponseBadRequest("Unknown action.")
+    reason = (request.POST.get("reason") or "").strip()
+    if action == "reset_mfa" and reason not in MFA_RESET_REASONS:
+        return HttpResponseBadRequest("Select an approved reason to reset MFA.")
 
     target = get_object_or_404(User, pk=pk)
     actor = request.mini_admin_user
@@ -428,6 +438,8 @@ def user_action(request, pk):
         message = f"{target.username} was deactivated."
     elif action == "grant_access":
         message = f"Mini admin access granted to {target.username}."
+    elif action == "reset_mfa":
+        message = f"Administrative MFA was reset for {target.username}."
     else:
         message = f"Mini admin access revoked from {target.username}."
 
@@ -436,6 +448,7 @@ def user_action(request, pk):
         target=target,
         action=action,
         request=request,
+        reason=reason,
     )
     messages.success(request, message)
     return redirect("mini_admin:user_detail", pk=target.pk)
@@ -487,6 +500,145 @@ def organization_detail(request, pk):
         audit_event_count=organization.audit_events.count(),
     )
     return render(request, "mini_admin/organization_detail.html", context)
+
+
+def _first_serializer_error(errors):
+    for field, messages in errors.items():
+        if isinstance(messages, (list, tuple)) and messages:
+            return f"{field.replace('_', ' ').title()}: {messages[0]}"
+        return f"{field.replace('_', ' ').title()}: {messages}"
+    return "Invalid analytics filters."
+
+
+@never_cache
+@mini_admin_manager_required
+@require_GET
+def organization_analytics(request, pk):
+    from apps.analytics.definitions import (
+        ANALYTICS_PURPOSES,
+        ATTENTION_METRIC_ORDER,
+        DATA_QUALITY_METRIC_ORDER,
+        DEFAULT_GRANULARITY,
+        DEFAULT_PURPOSE,
+        METRIC_DEFINITIONS,
+        READINESS_DATA_QUALITY_METRIC_ORDER,
+        READINESS_SUMMARY_METRIC_ORDER,
+        SUMMARY_METRIC_ORDER,
+        TRUST_COVERAGE_METRIC_ORDER,
+        TRUST_DATA_QUALITY_METRIC_ORDER,
+        TRUST_SUMMARY_METRIC_ORDER,
+    )
+    from apps.analytics.readiness import build_readiness_analytics
+    from apps.analytics.serializers import AnalyticsQuerySerializer
+    from apps.analytics.services import build_intake_analytics
+    from apps.analytics.trust import build_trust_analytics
+    from apps.organizations.models import Organization
+
+    def metric_cards(order, values):
+        return [
+            {
+                "id": metric_id,
+                "label": METRIC_DEFINITIONS[metric_id]["label"],
+                "unit": METRIC_DEFINITIONS[metric_id]["unit"],
+                "value": values.get(metric_id, 0),
+            }
+            for metric_id in order
+        ]
+
+    organization = get_object_or_404(Organization, pk=pk)
+    analytics_data = None
+    readiness_data = None
+    trust_data = None
+    summary_cards = []
+    attention_cards = []
+    data_quality_cards = []
+    readiness_cards = []
+    readiness_data_quality_cards = []
+    trust_cards = []
+    trust_coverage_cards = []
+    trust_data_quality_cards = []
+    error = ""
+    serializer = AnalyticsQuerySerializer(data=request.GET)
+    if serializer.is_valid():
+        filters = serializer.validated_data
+        analytics_data = build_intake_analytics(
+            organization=organization, **filters
+        )
+        readiness_data = build_readiness_analytics(
+            organization=organization, **filters
+        )
+        trust_data = build_trust_analytics(
+            organization=organization, **filters
+        )
+        summary_cards = metric_cards(
+            SUMMARY_METRIC_ORDER, analytics_data["summary"]
+        )
+        attention_cards = metric_cards(
+            ATTENTION_METRIC_ORDER, analytics_data["attention"]
+        )
+        data_quality_cards = metric_cards(
+            DATA_QUALITY_METRIC_ORDER, analytics_data["data_quality"]
+        )
+        readiness_cards = metric_cards(
+            READINESS_SUMMARY_METRIC_ORDER, readiness_data["summary"]
+        )
+        readiness_data_quality_cards = metric_cards(
+            READINESS_DATA_QUALITY_METRIC_ORDER,
+            readiness_data["data_quality"],
+        )
+        trust_cards = metric_cards(
+            TRUST_SUMMARY_METRIC_ORDER, trust_data["summary"]
+        )
+        trust_coverage_cards = metric_cards(
+            TRUST_COVERAGE_METRIC_ORDER, trust_data["coverage"]
+        )
+        trust_data_quality_cards = metric_cards(
+            TRUST_DATA_QUALITY_METRIC_ORDER, trust_data["data_quality"]
+        )
+    else:
+        error = _first_serializer_error(serializer.errors)
+
+    context = _page_context(
+        request,
+        "organizations",
+        organization=organization,
+        analytics=analytics_data,
+        readiness=readiness_data,
+        trust=trust_data,
+        analytics_error=error,
+        summary_cards=summary_cards,
+        attention_cards=attention_cards,
+        data_quality_cards=data_quality_cards,
+        readiness_cards=readiness_cards,
+        readiness_data_quality_cards=readiness_data_quality_cards,
+        trust_cards=trust_cards,
+        trust_coverage_cards=trust_coverage_cards,
+        trust_data_quality_cards=trust_data_quality_cards,
+        purposes=ANALYTICS_PURPOSES.items(),
+        selected_purpose=(
+            analytics_data["purpose"]
+            if analytics_data
+            else request.GET.get("purpose") or DEFAULT_PURPOSE
+        ),
+        selected_start=(
+            analytics_data["date_from"]
+            if analytics_data
+            else request.GET.get("start", "")
+        ),
+        selected_end=(
+            analytics_data["date_to"]
+            if analytics_data
+            else request.GET.get("end", "")
+        ),
+        selected_granularity=(
+            analytics_data["granularity"]
+            if analytics_data
+            else request.GET.get("granularity") or DEFAULT_GRANULARITY
+        ),
+    )
+    return render(
+        request, "mini_admin/organization_analytics.html", context
+    )
 
 
 @never_cache
@@ -549,7 +701,11 @@ def password_change(request):
             "Password changed. Other mini admin sessions were signed out.",
         )
         response = redirect("mini_admin:settings")
-        issue_mini_admin_cookie(response, user)
+        issue_mini_admin_cookie(
+            response,
+            user,
+            credential_version=request.mini_admin_session.credential_version,
+        )
         return response
 
     context = _page_context(
@@ -668,7 +824,7 @@ def google_callback(request):
         return fail(exc.code)
 
     _audit(
-        "oauth_login_success",
+        "oauth_primary_success",
         actor=user,
         target=user,
         target_type="user",
@@ -681,7 +837,19 @@ def google_callback(request):
     )
 
     target = safe_next_url(request, oauth_state.get("next") or "")
-    response = redirect(target or reverse("mini_admin:dashboard"))
+    _audit(
+        "login_primary_success",
+        actor=user,
+        target=user,
+        target_type="user",
+        request=request,
+        metadata={"outcome": "allowed", "factor": "google_oauth"},
+    )
+    response = start_mfa_challenge(
+        request,
+        user,
+        "mini_admin",
+        next_url=target or reverse("mini_admin:dashboard"),
+    )
     clear_oauth_cookie(response)
-    issue_mini_admin_cookie(response, user)
     return response

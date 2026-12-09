@@ -24,6 +24,7 @@ class MiniAdminSession:
     user: object
     issued_at: int
     last_seen: int
+    credential_version: int
 
 
 def password_fingerprint(user):
@@ -78,10 +79,13 @@ def safe_next_url(request, candidate):
     return candidate
 
 
-def _set_mini_admin_cookie(response, user, *, issued_at, now):
+def _set_mini_admin_cookie(
+    response, user, *, credential_version, issued_at, now
+):
     payload = {
         "uid": str(user.pk),
         "pw": password_fingerprint(user),
+        "mfa": credential_version,
         "iat": issued_at,
         "last": now,
     }
@@ -97,9 +101,15 @@ def _set_mini_admin_cookie(response, user, *, issued_at, now):
     )
 
 
-def issue_mini_admin_cookie(response, user):
+def issue_mini_admin_cookie(response, user, *, credential_version):
     now = int(time.time())
-    _set_mini_admin_cookie(response, user, issued_at=now, now=now)
+    _set_mini_admin_cookie(
+        response,
+        user,
+        credential_version=credential_version,
+        issued_at=now,
+        now=now,
+    )
 
 
 def refresh_mini_admin_cookie(response, session):
@@ -107,6 +117,7 @@ def refresh_mini_admin_cookie(response, session):
     _set_mini_admin_cookie(
         response,
         session.user,
+        credential_version=session.credential_version,
         issued_at=session.issued_at,
         now=now,
     )
@@ -146,11 +157,14 @@ def read_mini_admin_session(request):
 
     uid = payload.get("uid")
     stored_fingerprint = payload.get("pw")
+    credential_version = payload.get("mfa")
     issued_at = payload.get("iat")
     last_seen = payload.get("last")
     if (
         not isinstance(uid, str)
         or not isinstance(stored_fingerprint, str)
+        or not isinstance(credential_version, int)
+        or credential_version < 1
         or not isinstance(issued_at, int)
         or not isinstance(last_seen, int)
     ):
@@ -174,4 +188,14 @@ def read_mini_admin_session(request):
     if not is_mini_admin_authorized(user):
         return None
 
-    return MiniAdminSession(user=user, issued_at=issued_at, last_seen=last_seen)
+    from .mfa import confirmed_credential_version
+
+    if confirmed_credential_version(user) != credential_version:
+        return None
+
+    return MiniAdminSession(
+        user=user,
+        issued_at=issued_at,
+        last_seen=last_seen,
+        credential_version=credential_version,
+    )

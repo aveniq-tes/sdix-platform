@@ -1,0 +1,14 @@
+{% extends "mini_admin/auth_base.html" %}
+{% block title %}Verify sign-in{% endblock %}
+{% block content %}
+  <h1 class="auth-title">Verify your sign-in</h1>
+  <p class="muted">Enter a code from your authenticator app or one unused recovery code.</p>
+  {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" class="stack" autocomplete="off">
+    {% csrf_token %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <label for="id_code">{{ form.code.label }}</label>
+    {{ form.code }}
+    <button type="submit" class="button button-primary">Verify and continue</button>
+  </form>
+{% endblock %}

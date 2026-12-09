@@ -248,12 +248,64 @@ Both administration surfaces include a small, decorative CSS motion layer:
   form behavior. They are disabled with `prefers-reduced-motion: reduce`.
 - Run `collectstatic` after changing either stylesheet.
 
+## Enforced administrative TOTP MFA
+
+Both administrative login paths require a first factor followed by a confirmed
+TOTP factor or a one-time recovery code. Mini Admin password and Google OAuth
+logins enter the challenge flow; Django Admin's normal login route is replaced
+by the same MFA-gated flow. A user without a confirmed factor is directed to
+enrollment and receives no Mini Admin cookie or Django Admin session until
+enrollment is confirmed. `AdminMFADevice` stores one factor per user. TOTP
+seeds are encrypted with AES-256-GCM and user-bound associated data; recovery
+codes are displayed once and persisted only as SHA-256 digests. A TOTP timestep
+cannot be reused, and each recovery code can be consumed once. The authenticated
+session/cookie is bound to the factor credential version so resets invalidate
+existing admin access.
+
+### Encryption key provisioning and recovery
+
+- Set `MINI_ADMIN_MFA_ENCRYPTION_KEY` in the deployment secret manager to a
+  URL-safe base64 encoding of exactly 32 cryptographically random bytes. It is
+  separate from `DJANGO_SECRET_KEY`; do not store it in source control, a
+  container image, application logs, or a database.
+- Keep the key stable across restarts and back it up under the same access
+  controls as the encrypted database backups. Losing the key makes existing
+  TOTP seeds undecryptable; the factors must then be reset and re-enrolled.
+- The current implementation has a single active encryption key and no
+  transparent key-ring rotation. Do not replace the configured value while
+  factors are enrolled. Plan a controlled reset/re-enrollment maintenance
+  window and retain the old key until all existing factors are reset. The
+  audited operator reset flow advances the credential version and invalidates
+  sessions; administrators must enroll and confirm a replacement factor.
+- Configure the shared cache for all web instances. MFA attempts are counted
+  by account and client IP; the default is five failures in a 15-minute
+  window, and a successful second factor clears those counters.
+
+### Enrollment, recovery, and reset
+
+- Users enroll from an authenticated admin security flow; the setup secret and
+  `otpauth://` URI are returned only for the pending setup display. A valid
+  confirmation is required before the factor becomes active.
+- After confirmation, display the generated recovery codes once and direct the
+  administrator to store them in an approved password manager. The platform
+  cannot display them again. A consumed code must never be accepted again.
+- A lost authenticator is handled by an authorized manager or superuser using
+  an audited reset with one approved reason code: `lost_device`,
+  `suspected_compromise`, `user_request`, or `other`. Free-text reasons are not
+  accepted or written to audit metadata. Reset disables the factor, deletes
+  its recovery digests, and advances the credential version. The user must
+  enroll and confirm a new factor before normal MFA-protected sign-in.
+- Never send TOTP values, recovery codes, provisioning URIs, seeds, or cookies
+  to support tickets or audit metadata. Audit events record only the actor,
+  outcome, reason code, and target account.
+
 ## Security controls
 
 - CSRF protection on every state-changing form via Django middleware.
 - Append-only mini admin audit log for sign-in, OAuth failures, logout,
-  activation/deactivation, access changes, password changes, and native Django
-  Admin sign-in success/failure.
+  activation/deactivation, access changes, password changes, native Django
+  Admin sign-in, MFA enrollment/verification/recovery/reset, and admin login
+  failures.
 - Audit metadata is allow-listed; tokens, codes, cookies and raw OAuth responses
   are never persisted.
 - Safe `next` redirects restricted to same-host mini admin paths.
@@ -280,6 +332,11 @@ Both administration surfaces include a small, decorative CSS motion layer:
 | `MINI_ADMIN_SESSION_ABSOLUTE_SECONDS` | `28800` | Maximum session age. |
 | `MINI_ADMIN_LOGIN_MAX_ATTEMPTS` | `5` | Failed attempts before lockout. |
 | `MINI_ADMIN_LOGIN_LOCKOUT_SECONDS` | `900` | Lockout window. |
+| `MINI_ADMIN_MFA_ENCRYPTION_KEY` | empty | Required outside debug mode; URL-safe base64 for 32 random bytes, stored only in a secret manager. |
+| `MINI_ADMIN_MFA_CHALLENGE_SECONDS` | `300` | Lifetime of a non-authorizing pre-authentication challenge. |
+| `MINI_ADMIN_MFA_MAX_ATTEMPTS` | `5` | Failed MFA attempts per account/IP before lockout. |
+| `MINI_ADMIN_MFA_LOCKOUT_SECONDS` | `900` | MFA lockout window. |
+| `MINI_ADMIN_MFA_RECOVERY_CODE_COUNT` | `10` | One-time recovery codes issued after enrollment confirmation; maximum `20`. |
 | `MINI_ADMIN_COOKIE_SECURE` | `true` outside debug | Force `Secure` cookie flag. |
 | `MINI_ADMIN_GOOGLE_ENABLED` | auto | Enabled automatically when both credentials are set. |
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | empty | Must be set together. |
@@ -300,9 +357,10 @@ Both administration surfaces include a small, decorative CSS motion layer:
 - The secret admin path is not a substitute for strong authentication. Protect
   Django Admin with staff-only accounts, least-privilege permissions, HTTPS and
   network controls.
-- Neither panel currently enforces MFA locally. Google OAuth is not proof of
-  MFA unless the identity provider enforces and attests an appropriate policy;
-  require MFA at the identity provider or add a supported Django MFA solution
-  before production exposure.
+- Shared TOTP persistence and verification are implemented, but the password,
+  Google OAuth, and Django Admin login gates are not yet wired. Do not treat
+  local MFA as enforced or expose the panels for production use until those
+  gates, session invalidation, and operator reset workflow pass their final
+  regression suite. Google OAuth alone is not proof of MFA.
 - Production rate limits require a shared cache such as Redis; the development
   local-memory cache is per process.

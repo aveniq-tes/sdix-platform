@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from config.fields import BoundedJSONField
 from .models import Dataset, DatasetVersion
 
 class DatasetSerializer(serializers.ModelSerializer):
@@ -19,6 +20,24 @@ class DatasetSerializer(serializers.ModelSerializer):
 
 class DatasetVersionSerializer(serializers.ModelSerializer):
     created_by = serializers.CharField(source='created_by.username', read_only=True)
+    schema_snapshot = BoundedJSONField(
+        max_bytes=32 * 1024,
+        max_nodes=2048,
+        max_depth=10,
+        max_container_items=256,
+        max_string_length=8192,
+        required=False,
+        require_object=True,
+    )
+    provenance_declaration = BoundedJSONField(
+        max_bytes=32 * 1024,
+        max_nodes=2048,
+        max_depth=10,
+        max_container_items=256,
+        max_string_length=8192,
+        required=False,
+        require_object=True,
+    )
     class Meta:
         model = DatasetVersion
         fields = ['id','version_number','label','description','checksum_sha256','byte_size','record_count','schema_snapshot','provenance_declaration','created_by','created_at']

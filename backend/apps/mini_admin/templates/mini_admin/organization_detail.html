@@ -36,5 +36,8 @@
     {% endif %}
   </section>
 
-  <p><a class="button button-quiet" href="{% url 'mini_admin:organizations' %}">Back to organizations</a></p>
+  <p>
+    {% if is_manager %}<a class="button button-primary" href="{% url 'mini_admin:organization_analytics' organization.pk %}">View intake analytics</a>{% endif %}
+    <a class="button button-quiet" href="{% url 'mini_admin:organizations' %}">Back to organizations</a>
+  </p>
 {% endblock %}

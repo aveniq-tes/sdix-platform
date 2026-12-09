@@ -139,6 +139,31 @@ MINI_ADMIN_COOKIE_SECURE = os.getenv(
     "MINI_ADMIN_COOKIE_SECURE", "false" if DEBUG else "true"
 ).strip().lower() in {"1", "true", "yes"}
 MINI_ADMIN_COOKIE_SAMESITE = "Lax"
+MINI_ADMIN_MFA_ENCRYPTION_KEY = os.getenv(
+    "MINI_ADMIN_MFA_ENCRYPTION_KEY", ""
+).strip()
+if not DEBUG and not MINI_ADMIN_MFA_ENCRYPTION_KEY:
+    raise RuntimeError(
+        "MINI_ADMIN_MFA_ENCRYPTION_KEY must be configured outside debug mode."
+    )
+MINI_ADMIN_MFA_CHALLENGE_SECONDS = resolve_positive_int(
+    os.getenv("MINI_ADMIN_MFA_CHALLENGE_SECONDS", "300"),
+    setting_name="MINI_ADMIN_MFA_CHALLENGE_SECONDS",
+)
+MINI_ADMIN_MFA_MAX_ATTEMPTS = resolve_positive_int(
+    os.getenv("MINI_ADMIN_MFA_MAX_ATTEMPTS", "5"),
+    setting_name="MINI_ADMIN_MFA_MAX_ATTEMPTS",
+)
+MINI_ADMIN_MFA_LOCKOUT_SECONDS = resolve_positive_int(
+    os.getenv("MINI_ADMIN_MFA_LOCKOUT_SECONDS", "900"),
+    setting_name="MINI_ADMIN_MFA_LOCKOUT_SECONDS",
+)
+MINI_ADMIN_MFA_RECOVERY_CODE_COUNT = resolve_positive_int(
+    os.getenv("MINI_ADMIN_MFA_RECOVERY_CODE_COUNT", "10"),
+    setting_name="MINI_ADMIN_MFA_RECOVERY_CODE_COUNT",
+)
+if MINI_ADMIN_MFA_RECOVERY_CODE_COUNT > 20:
+    raise RuntimeError("MINI_ADMIN_MFA_RECOVERY_CODE_COUNT cannot exceed 20.")
 
 _google_oauth = resolve_google_oauth_config(
     debug=DEBUG,
@@ -215,11 +240,13 @@ INSTALLED_APPS = [
     "apps.readiness",
     "apps.lineage",
     "apps.transformations",
+    "apps.analytics.apps.AnalyticsConfig",
     "apps.mini_admin",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "config.middleware.RequestBodyLimitMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -314,6 +341,7 @@ ASGI_APPLICATION = "config.asgi.application"
 # for lightweight local development and bootstrap/testing.
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
+
 DATABASE_SSL_REQUIRE = os.getenv("DATABASE_SSL_REQUIRE", "true").strip().lower() in {
     "1",
     "true",
@@ -425,7 +453,35 @@ AWS_S3_OBJECT_PARAMETERS = {
 if SDIX_S3_ENCRYPTION == "aws:kms":
     AWS_S3_OBJECT_PARAMETERS["SSEKMSKeyId"] = SDIX_S3_KMS_KEY_ID
 
-SDIX_MAX_UPLOAD_BYTES = int(os.getenv("SDIX_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+SDIX_MAX_UPLOAD_BYTES = resolve_positive_int(
+    os.getenv("SDIX_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)),
+    setting_name="SDIX_MAX_UPLOAD_BYTES",
+)
+SDIX_MAX_JSON_BODY_BYTES = resolve_positive_int(
+    os.getenv("SDIX_MAX_JSON_BODY_BYTES", str(1024 * 1024)),
+    setting_name="SDIX_MAX_JSON_BODY_BYTES",
+)
+SDIX_MAX_JSON_NESTING_DEPTH = resolve_positive_int(
+    os.getenv("SDIX_MAX_JSON_NESTING_DEPTH", "64"),
+    setting_name="SDIX_MAX_JSON_NESTING_DEPTH",
+)
+if SDIX_MAX_JSON_NESTING_DEPTH > 256:
+    raise RuntimeError("SDIX_MAX_JSON_NESTING_DEPTH cannot exceed 256.")
+SDIX_MAX_REQUEST_BODY_BYTES = resolve_positive_int(
+    os.getenv(
+        "SDIX_MAX_REQUEST_BODY_BYTES",
+        str(SDIX_MAX_UPLOAD_BYTES + 1024 * 1024),
+    ),
+    setting_name="SDIX_MAX_REQUEST_BODY_BYTES",
+)
+if SDIX_MAX_REQUEST_BODY_BYTES < SDIX_MAX_UPLOAD_BYTES:
+    raise RuntimeError(
+        "SDIX_MAX_REQUEST_BODY_BYTES must be at least SDIX_MAX_UPLOAD_BYTES."
+    )
+if SDIX_MAX_JSON_BODY_BYTES > SDIX_MAX_REQUEST_BODY_BYTES:
+    raise RuntimeError(
+        "SDIX_MAX_JSON_BODY_BYTES cannot exceed SDIX_MAX_REQUEST_BODY_BYTES."
+    )
 
 # Orphaned intake objects are only deleted when explicitly enabled. The default
 # is dry-run reporting; retain a generous grace period for interrupted uploads.
@@ -438,7 +494,7 @@ SDIX_INTAKE_ORPHAN_GRACE_HOURS = int(
 if SDIX_INTAKE_ORPHAN_GRACE_HOURS < 24:
     raise RuntimeError("SDIX_INTAKE_ORPHAN_GRACE_HOURS cannot be shorter than 24.")
 
-DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_UPLOAD_BYTES
+DATA_UPLOAD_MAX_MEMORY_SIZE = SDIX_MAX_REQUEST_BODY_BYTES
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 10
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
@@ -477,6 +533,11 @@ else:
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": AUTHENTICATION_CLASSES,
+    "DEFAULT_PARSER_CLASSES": [
+        "config.parsers.BoundedJSONParser",
+        "rest_framework.parsers.FormParser",
+        "rest_framework.parsers.MultiPartParser",
+    ],
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
@@ -492,12 +553,19 @@ REST_FRAMEWORK = {
         "user": os.getenv("SDIX_THROTTLE_USER_RATE", "120/min"),
         "api_key": os.getenv("SDIX_THROTTLE_API_KEY_RATE", "240/min"),
         "inspection": os.getenv("SDIX_THROTTLE_INSPECTION_RATE", "5/min"),
+        "analytics": os.getenv("SDIX_THROTTLE_ANALYTICS_RATE", "60/min"),
     },
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
         "apps.authn.permissions.APIKeyScopePermission",
     ],
 }
+
+# Analytics aggregates are live by default. A short optional cache can absorb
+# repeated dashboard loads; it never caches raw records or cross-tenant data.
+SDIX_ANALYTICS_CACHE_SECONDS = int(os.getenv("SDIX_ANALYTICS_CACHE_SECONDS", "0"))
+if not 0 <= SDIX_ANALYTICS_CACHE_SECONDS <= 3600:
+    raise RuntimeError("SDIX_ANALYTICS_CACHE_SECONDS must be between 0 and 3600.")
 
 SDIX_CLAMAV_HOST = os.getenv('SDIX_CLAMAV_HOST', '127.0.0.1')
 SDIX_CLAMAV_PORT = int(os.getenv('SDIX_CLAMAV_PORT', '3310'))

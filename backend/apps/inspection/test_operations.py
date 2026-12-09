@@ -8,6 +8,8 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.authn.services import create_api_key
+from apps.organizations.models import Membership, Organization
 from .models import InspectionOutboxEvent
 from .tasks import (
     WORKER_HEARTBEAT_CACHE_KEY,
@@ -41,6 +43,29 @@ class InspectionOperationsTests(TestCase):
     def test_operations_endpoint_requires_staff_access(self):
         self.client.force_authenticate(self.member)
         response = self.client.get("/api/v1/operations/inspections/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_operations_endpoint_rejects_staff_users_authenticated_by_api_key(self):
+        organization = Organization.objects.create(
+            name="Operations Key Lab",
+            slug="operations-key-lab",
+        )
+        Membership.objects.create(
+            organization=organization,
+            user=self.admin,
+            role=Membership.Role.OWNER,
+        )
+        _, token = create_api_key(
+            organization=organization,
+            user=self.admin,
+            name="staff operations key",
+            scopes=[],
+        )
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        response = self.client.get("/api/v1/operations/inspections/")
+
         self.assertEqual(response.status_code, 403)
 
     def test_operations_endpoint_reports_missing_worker_heartbeat(self):

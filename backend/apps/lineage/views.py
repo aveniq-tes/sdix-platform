@@ -1,4 +1,3 @@
-import hashlib,json
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import generics,permissions,status,serializers
@@ -9,6 +8,7 @@ from apps.authn.permissions import APIKeyScopePermission
 from apps.organizations.models import Membership,Organization
 from apps.datasets.models import Dataset,DatasetVersion
 from apps.audit.services import record_event
+from config.parsers import BoundedJSONParser
 from .models import LineageEvent,LineageDatasetNode,LineageEventDataset,LineageMappingHistory
 from .serializers import OpenLineageEventSerializer
 
@@ -26,6 +26,7 @@ def resolve_org(request,organization_id=None):
  return org,request.user
 
 class LineageEventListView(generics.GenericAPIView):
+ parser_classes=[BoundedJSONParser]
  permission_classes=[permissions.IsAuthenticated,APIKeyScopePermission]
  required_scopes={"GET":["lineage.read"],"POST":["lineage.write"]}
  def get(self,request,organization_id=None):
@@ -43,10 +44,6 @@ class LineageEventListView(generics.GenericAPIView):
   if not isinstance(request.auth,APIKey):
    member=Membership.objects.filter(organization=org,user=actor,is_active=True).first()
    if not member or member.role==Membership.Role.AUDITOR:raise PermissionDenied("Read-only membership cannot emit lineage.")
-  # Protect the endpoint from oversized facet payloads before serializer work.
-  try:size=len(json.dumps(request.data,default=str).encode("utf-8"))
-  except Exception:raise serializers.ValidationError("Invalid JSON event.")
-  if size>1024*1024:raise serializers.ValidationError("Event payload exceeds 1 MiB.")
   s=OpenLineageEventSerializer(data=request.data);s.is_valid(raise_exception=True)
   payload,digest,facets=s.normalized();d=s.validated_data
   event,created=LineageEvent.objects.get_or_create(organization=org,event_hash=digest,defaults={

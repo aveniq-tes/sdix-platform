@@ -2,7 +2,7 @@ name: Django CI
 
 on:
   push:
-    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings, feat/private-object-storage]
+    branches: [main, feature/executor-claim-lease-protocol, fix/intake-scan-outbox-review-findings, feat/private-object-storage, feat/security-assurance-reliability]
   pull_request:
     branches: [main, feature/research-reproducibility-snapshots, feature/isolated-research-executor-architecture, feature/execution-attempts-and-leases, feature/executor-claim-lease-protocol]
 
@@ -12,22 +12,34 @@ jobs:
     env:
       DJANGO_DEBUG: 'true'
       DJANGO_SECRET_KEY: ci-only-test-secret-not-for-deployment
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/sdix_ci
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/sdix
       DATABASE_SSL_REQUIRE: 'false'
     services:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_DB: sdix_ci
+          POSTGRES_DB: sdix
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d sdix_ci"
+          --health-cmd "pg_isready -U postgres -d sdix"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      rustfs:
+        image: rustfs/rustfs:1.0.7
+        env:
+          RUSTFS_ACCESS_KEY: sdix-ci-access
+          RUSTFS_SECRET_KEY: sdix-ci-secret-2026
+          RUSTFS_SSE_S3_MASTER_KEY: IyqsU3kMFloCNup4BsZtf/rmfHVcTgznO2F25CkEH1g=
+          RUSTFS_VOLUMES: /data
+          RUSTFS_ADDRESS: 0.0.0.0:9000
+          RUSTFS_CONSOLE_ENABLE: 'false'
+          RUSTFS_OBS_LOG_DIRECTORY: /tmp/rustfs-logs
+        ports:
+          - 9000:9000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,14 +54,50 @@ jobs:
         run: python backend/manage.py makemigrations --check --dry-run
       - name: Apply migrations
         run: python backend/manage.py migrate --noinput
-      - name: Run tests
+      - name: Verify database role restrictions
         run: |
-          set -o pipefail
-          test_targets=(config.tests config.celery_tests apps.mini_admin.tests apps.mini_admin.test_dashboard_analytics apps.audit.tests apps.authn.tests apps.datasets.tests apps.projects.tests apps.research_activity.tests apps.evidence.tests apps.inspection.tests apps.inspection.test_operations apps.intake.tests apps.intake.test_legacy_storage apps.intake.test_private_storage apps.intake.test_scanner apps.intake.test_migrations apps.intake.test_scan_tasks apps.passport.tests apps.policy.tests apps.policy.change_tests apps.readiness.tests apps.lineage.tests apps.lineage.official_client_tests apps.transformations.tests)
-          if [ -f backend/apps/research_activity/test_reproducibility.py ]; then test_targets+=(apps.research_activity.test_reproducibility); fi
-          if [ -d backend/apps/research_execution ]; then test_targets+=(apps.research_execution.tests); fi
-          python backend/manage.py test "${test_targets[@]}" -v 2 2>&1 | tee /tmp/sdix-test-output.log
-          if ! grep -Eq 'Ran [1-9][0-9]* tests?' /tmp/sdix-test-output.log; then
-            echo '::error::Django reported no executed tests.'
-            exit 1
-          fi
+          PGPASSWORD=postgres psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/deployment/database-roles.sql
+          PGPASSWORD=postgres psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF has_table_privilege('sdix_runtime', 'audit_auditevent', 'UPDATE') OR has_table_privilege('sdix_runtime', 'audit_auditevent', 'TRUNCATE') THEN RAISE EXCEPTION 'runtime role has forbidden audit mutation privileges'; END IF; END \$\$;"
+      - name: Verify migration rollback and reapply
+        run: |
+          python backend/manage.py migrate transformations 0003 --noinput
+          python backend/manage.py migrate transformations 0004 --noinput
+      - name: Run all discovered Django tests on PostgreSQL
+        run: |
+          test_targets=(
+            config.tests config.test_request_limits config.celery_tests
+            apps.analytics.tests
+            apps.audit.tests apps.audit.test_append_only_triggers
+            apps.authn.tests apps.datasets.tests apps.evidence.tests
+            apps.inspection.tests apps.inspection.test_migrations
+            apps.inspection.test_operations apps.inspection.test_inspector_csv
+            apps.intake.tests apps.intake.test_legacy_storage
+            apps.intake.test_migrations apps.intake.test_private_storage
+            apps.intake.test_s3_integration apps.intake.test_scan_tasks
+            apps.intake.test_scanner apps.intake.test_storage_reconciliation
+            apps.intake.test_upload_reservations
+            apps.lineage.tests apps.lineage.official_client_tests
+            apps.mini_admin.tests apps.mini_admin.test_audit_triggers
+            apps.mini_admin.test_dashboard_analytics apps.mini_admin.test_mfa
+            apps.mini_admin.test_mfa_authentication
+            apps.organizations.tests apps.passport.tests apps.policy.tests
+            apps.policy.change_tests apps.projects.tests apps.readiness.tests
+            apps.research_activity.tests apps.research_activity.test_reproducibility
+            apps.research_execution.tests apps.research_execution.test_tenant_api
+            apps.transformations.tests
+          )
+          python backend/manage.py test "${test_targets[@]}" -v 2
+      - name: Wait for RustFS
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:9000/health/ready; then exit 0; fi
+            sleep 2
+          done
+          echo 'RustFS did not become ready.'
+          exit 1
+      - name: Exercise S3-compatible storage integration
+        env:
+          SDIX_TEST_S3_ENDPOINT_URL: http://127.0.0.1:9000
+          SDIX_TEST_S3_ACCESS_KEY: sdix-ci-access
+          SDIX_TEST_S3_SECRET_KEY: sdix-ci-secret-2026
+        run: python backend/manage.py test apps.intake.test_s3_integration -v 2

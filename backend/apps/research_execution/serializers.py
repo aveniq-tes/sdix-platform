@@ -1,9 +1,47 @@
 from rest_framework import serializers
+from config.fields import BoundedJSONField
+from apps.policy.models import AccessGrant
 
 from .models import ExecutionEnvironment, ResearchExecution
 
 
+class ExecutionQueueRequestSerializer(serializers.Serializer):
+    purpose = serializers.ChoiceField(
+        choices=AccessGrant.Purpose.choices,
+        default="research_analysis",
+    )
+
+
 class ExecutionEnvironmentSerializer(serializers.ModelSerializer):
+    dependencies = BoundedJSONField(
+        max_bytes=32 * 1024,
+        max_nodes=2048,
+        max_depth=10,
+        max_container_items=256,
+        max_string_length=8192,
+        required=False,
+        default=dict,
+        require_object=True,
+    )
+    hardware_profile = BoundedJSONField(
+        max_bytes=8 * 1024,
+        max_nodes=512,
+        max_depth=8,
+        max_container_items=30,
+        max_string_length=1024,
+        required=False,
+        default=dict,
+        require_object=True,
+    )
+    environment_variable_names = BoundedJSONField(
+        max_bytes=8 * 1024,
+        max_nodes=100,
+        max_depth=2,
+        max_container_items=50,
+        max_string_length=128,
+        required=False,
+        default=list,
+    )
     class Meta:
         model = ExecutionEnvironment
         fields = [
@@ -20,6 +58,16 @@ class ExecutionEnvironmentSerializer(serializers.ModelSerializer):
 class ResearchExecutionSerializer(serializers.ModelSerializer):
     snapshot_id = serializers.UUIDField()
     environment_id = serializers.UUIDField()
+    parameters = BoundedJSONField(
+        max_bytes=32 * 1024,
+        max_nodes=2048,
+        max_depth=10,
+        max_container_items=256,
+        max_string_length=8192,
+        required=False,
+        default=dict,
+        require_object=True,
+    )
 
     class Meta:
         model = ResearchExecution

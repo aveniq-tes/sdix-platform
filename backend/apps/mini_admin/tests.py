@@ -46,12 +46,33 @@ from .google_oauth import (
     resolve_authorized_user,
     validate_id_token,
 )
-from .models import MiniAdminAuditLog, MiniAdminIdentity
+from .models import (
+    AdminMFADevice,
+    AdminMFARecoveryCode,
+    MiniAdminAuditLog,
+    MiniAdminIdentity,
+)
+from .mfa import MFA_SESSION_VERSION_KEY
 from .services import apply_mini_admin_user_action
 
 User = get_user_model()
 
 PASSWORD = "Correct-Horse-Battery-9"
+
+
+def force_login_admin_with_factor(client, user):
+    device, _ = AdminMFADevice.objects.update_or_create(
+        user=user,
+        defaults={
+            "encrypted_secret": b"test-encrypted-factor",
+            "state": AdminMFADevice.State.CONFIRMED,
+            "credential_version": 1,
+        },
+    )
+    client.force_login(user)
+    session = client.session
+    session[MFA_SESSION_VERSION_KEY] = device.credential_version
+    session.save()
 
 
 class AdminPathConfigTests(SimpleTestCase):
@@ -209,7 +230,7 @@ class AdminUrlTests(TestCase):
             is_staff=True,
         )
         changelist_url = reverse("admin:organizations_organization_changelist")
-        self.client.force_login(user)
+        force_login_admin_with_factor(self.client, user)
         self.assertEqual(self.client.get(reverse("admin:index")).status_code, 200)
         self.assertEqual(self.client.get(changelist_url).status_code, 403)
 
@@ -253,7 +274,7 @@ class DjangoAdminSecurityTests(TestCase):
             is_staff=True,
             is_superuser=True,
         )
-        self.client.force_login(staff)
+        force_login_admin_with_factor(self.client, staff)
         session = self.client.session
         session["_sdix_admin_session_started_at"] = int(time.time()) - 20
         session["_sdix_admin_session_last_activity"] = int(time.time()) - 11
@@ -273,7 +294,7 @@ class DjangoAdminSecurityTests(TestCase):
             is_staff=True,
             is_superuser=True,
         )
-        self.client.force_login(staff)
+        force_login_admin_with_factor(self.client, staff)
         session = self.client.session
         session["_sdix_admin_session_started_at"] = int(time.time()) - 11
         session["_sdix_admin_session_last_activity"] = int(time.time())
@@ -350,7 +371,15 @@ class GoogleOAuthConfigTests(SimpleTestCase):
             self._resolve(timeout_raw="0")
 
 
-@override_settings(MINI_ADMIN_COOKIE_SECURE=False)
+@override_settings(
+    MINI_ADMIN_COOKIE_SECURE=False,
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "mini-admin-tests",
+        }
+    },
+)
 class MiniAdminTestCase(TestCase):
     def setUp(self):
         cache.clear()
@@ -364,9 +393,24 @@ class MiniAdminTestCase(TestCase):
             user.groups.add(Group.objects.get(name=name))
         return user
 
+    def _test_mfa_credential_version(self, user):
+        device, _ = AdminMFADevice.objects.update_or_create(
+            user=user,
+            defaults={
+                "encrypted_secret": b"test-encrypted-factor",
+                "state": AdminMFADevice.State.CONFIRMED,
+                "credential_version": 1,
+            },
+        )
+        return device.credential_version
+
     def authenticate_mini_admin(self, user):
         response = HttpResponse()
-        issue_mini_admin_cookie(response, user)
+        issue_mini_admin_cookie(
+            response,
+            user,
+            credential_version=self._test_mfa_credential_version(user),
+        )
         self.client.cookies[MINI_ADMIN_COOKIE_NAME] = response.cookies[
             MINI_ADMIN_COOKIE_NAME
         ].value
@@ -389,18 +433,17 @@ class LoginTests(MiniAdminTestCase):
             {"identifier": "alice", "password": PASSWORD},
         )
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, reverse("mini_admin:dashboard"))
-        self.assertIn(MINI_ADMIN_COOKIE_NAME, response.cookies)
-        self.assertEqual(
-            response.cookies[MINI_ADMIN_COOKIE_NAME]["path"],
-            MINI_ADMIN_COOKIE_PATH,
-        )
-        self.assertEqual(
-            self.client.get(reverse("mini_admin:dashboard")).status_code, 200
-        )
+        self.assertEqual(response.url, reverse("mini_admin:mfa_challenge"))
+        self.assertNotIn(MINI_ADMIN_COOKIE_NAME, response.cookies)
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertIn("sdix_admin_mfa_pending", self.client.session)
+        setup_response = self.client.get(response.url)
+        self.assertEqual(setup_response.status_code, 200)
+        self.assertContains(setup_response, "Set up administrative MFA")
+        self.assertEqual(self.client.get(reverse("mini_admin:dashboard")).status_code, 302)
         self.assertTrue(
             MiniAdminAuditLog.objects.filter(
-                event_type="login_success", actor=user
+                event_type="login_primary_success", actor=user
             ).exists()
         )
 
@@ -506,7 +549,11 @@ class LoginTests(MiniAdminTestCase):
 class CookieSecurityTests(MiniAdminTestCase):
     def test_cookie_flags(self):
         response = HttpResponse()
-        issue_mini_admin_cookie(response, self.make_user())
+        issue_mini_admin_cookie(
+            response,
+            self.make_user(),
+            credential_version=1,
+        )
         cookie = response.cookies[MINI_ADMIN_COOKIE_NAME]
         self.assertTrue(cookie["httponly"])
         self.assertEqual(cookie["samesite"], "Lax")
@@ -532,16 +579,14 @@ class CookieSecurityTests(MiniAdminTestCase):
         MINI_ADMIN_SESSION_IDLE_SECONDS=500,
     )
     def test_activity_refresh_preserves_absolute_session_start(self):
-        self.make_user()
+        user = self.make_user()
         issued_at = 1_700_000_000
         with patch("apps.mini_admin.auth.time.time", return_value=issued_at):
-            login = self.client.post(
-                reverse("mini_admin:login"),
-                {"identifier": "alice", "password": PASSWORD},
-            )
+            self.authenticate_mini_admin(user)
+            login = self.client.get(reverse("mini_admin:dashboard"))
 
         original_payload = signing.loads(
-            login.cookies[MINI_ADMIN_COOKIE_NAME].value,
+            self.client.cookies[MINI_ADMIN_COOKIE_NAME].value,
             salt=MINI_ADMIN_COOKIE_SALT,
         )
         self.assertEqual(original_payload["iat"], issued_at)
@@ -764,6 +809,47 @@ class ManagerActionTests(MiniAdminTestCase):
                 )
         self.assertEqual(MiniAdminAuditLog.objects.count(), before)
 
+    def test_manager_can_reset_mfa_with_reason_and_audit_the_actor(self):
+        device = AdminMFADevice.objects.create(
+            user=self.target,
+            encrypted_secret=b"encrypted-secret",
+            state=AdminMFADevice.State.CONFIRMED,
+            credential_version=3,
+        )
+        recovery = AdminMFARecoveryCode.objects.create(
+            device=device,
+            code_digest="a" * 64,
+        )
+        self.authenticate_mini_admin(self.manager)
+
+        missing_reason = self.client.post(
+            reverse("mini_admin:user_action", args=[self.target.pk]),
+            {"action": "reset_mfa"},
+        )
+        device.refresh_from_db()
+        self.assertEqual(missing_reason.status_code, 400)
+        self.assertEqual(device.state, AdminMFADevice.State.CONFIRMED)
+
+        response = self.client.post(
+            reverse("mini_admin:user_action", args=[self.target.pk]),
+            {
+                "action": "reset_mfa",
+                "reason": "lost_device",
+            },
+        )
+
+        device.refresh_from_db()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(device.state, AdminMFADevice.State.DISABLED)
+        self.assertEqual(device.credential_version, 4)
+        self.assertFalse(AdminMFARecoveryCode.objects.filter(pk=recovery.pk).exists())
+        event = MiniAdminAuditLog.objects.get(
+            event_type="admin_mfa_reset",
+            target_id=str(self.target.pk),
+        )
+        self.assertEqual(event.actor, self.manager)
+        self.assertEqual(event.metadata["reason"], "lost_device")
+
     def test_management_command_grants_and_audits_groups(self):
         from io import StringIO
 
@@ -882,7 +968,11 @@ class ManagerActionTests(MiniAdminTestCase):
     def test_csrf_is_enforced(self):
         client = Client(enforce_csrf_checks=True)
         response = HttpResponse()
-        issue_mini_admin_cookie(response, self.manager)
+        issue_mini_admin_cookie(
+            response,
+            self.manager,
+            credential_version=self._test_mfa_credential_version(self.manager),
+        )
         client.cookies[MINI_ADMIN_COOKIE_NAME] = response.cookies[
             MINI_ADMIN_COOKIE_NAME
         ].value
@@ -1083,8 +1173,8 @@ class OAuthFlowTests(MiniAdminTestCase):
             )
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, reverse("mini_admin:dashboard"))
-        self.assertIn(MINI_ADMIN_COOKIE_NAME, response.cookies)
+        self.assertTrue(response.url.startswith(reverse("mini_admin:mfa_challenge")))
+        self.assertNotIn(MINI_ADMIN_COOKIE_NAME, response.cookies)
         self.assertTrue(
             MiniAdminIdentity.objects.filter(
                 user=user, google_subject="google-subject-1"
@@ -1092,12 +1182,13 @@ class OAuthFlowTests(MiniAdminTestCase):
         )
         self.assertTrue(
             MiniAdminAuditLog.objects.filter(
-                event_type="oauth_login_success", actor=user
+                event_type="login_primary_success", actor=user
             ).exists()
         )
-        self.assertEqual(
-            self.client.get(reverse("mini_admin:dashboard")).status_code, 200
-        )
+        setup_response = self.client.get(response.url)
+        self.assertEqual(setup_response.status_code, 200)
+        self.assertContains(setup_response, "Set up administrative MFA")
+        self.assertEqual(self.client.get(reverse("mini_admin:dashboard")).status_code, 302)
 
     def test_callback_state_mismatch_is_rejected(self):
         self._start()

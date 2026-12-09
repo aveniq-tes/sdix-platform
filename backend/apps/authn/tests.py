@@ -63,6 +63,8 @@ class APIKeyAuthenticationTests(TestCase):
   from .serializers import APIKeyCreateSerializer, VALID_SCOPES
 
   required_scopes = {
+   "projects.read",
+   "projects.write",
    "lineage.read",
    "lineage.write",
    "lineage.map",

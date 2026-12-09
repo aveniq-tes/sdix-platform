@@ -10,6 +10,8 @@ SDIX is not production-ready solely because Django starts. Production must use m
 - Explicit `DJANGO_ALLOWED_HOSTS` (hostnames only, no wildcard).
 - `DJANGO_CSRF_TRUSTED_ORIGINS` with full HTTPS origins for any trusted browser frontends.
 - `DATABASE_URL` for PostgreSQL with provider-supported TLS.
+- Separate database login credentials for runtime and migration jobs; follow `docs/deployment/database-roles.sql`.
+- `MINI_ADMIN_MFA_ENCRYPTION_KEY` in the secret manager; admin MFA enrollment and confirmed-factor login are mandatory on both admin surfaces.
 - `REDIS_URL` for shared throttling/cache state.
 - A private, persistent `SDIX_PRIVATE_UPLOAD_ROOT`; do not mount it under public static/media paths.
 - Private ClamAV connectivity. Do not expose the scanner port publicly.
@@ -25,6 +27,32 @@ Verify the provider's proxy behavior before enabling redirect/header settings. A
 ## Cookies and browser security
 
 Outside DEBUG, session and CSRF cookies are marked Secure; session cookies are HttpOnly; SameSite is Lax. HSTS defaults to one year in production. Do not enable HSTS subdomains or preload until every relevant subdomain is HTTPS-ready and the domain owner intentionally accepts the long-lived policy.
+
+## Database identity separation
+
+Web and worker processes use the `sdix_runtime` role; the deployment migration
+job uses `sdix_migrator`. Inject each role's connection string only into the
+process that needs it. In this deployment, `DATABASE_URL` is per-process: the
+migration job receives the migrator URL while web/worker services receive the
+runtime URL. Do not make the runtime role an owner of application tables or a
+member of the migration role.
+
+The runtime role can perform normal application DML but cannot update/delete
+append-only audit or policy history, nor truncate tables. PostgreSQL triggers
+also reject direct row updates/deletes on those histories and enforce
+transformation approval/source-version binding. Migration credentials remain
+privileged and must be separately stored and absent from web/worker
+environments. Review object ownership and role membership during deployment;
+existing tables must be owned by the migration role for future schema changes.
+
+## Migration and rollback verification
+
+Before a production deployment, apply migrations to a recent restored backup in
+a staging PostgreSQL instance, run the database-backed security suite, and test
+the documented reverse migration on a disposable clone. Do not run reverse
+migrations against production data as a rollback strategy; deploy a forward
+fix or restore from a verified backup. Keep a database snapshot and recovery
+point objective/retention policy before production migrations.
 
 ## Administrative access and URL rotation
 

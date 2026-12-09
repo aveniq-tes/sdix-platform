@@ -10,6 +10,7 @@ from apps.audit.services import record_event
 from apps.organizations.models import Membership
 from apps.projects.models import ResearchProject
 from .models import ResearchExecution
+from .serializers import ExecutionQueueRequestSerializer
 from .services import queue_execution
 
 
@@ -37,10 +38,12 @@ class QueueResearchExecutionView(APIView):
         execution = ResearchExecution.objects.filter(project=project, pk=execution_id).first()
         if execution is None:
             raise NotFound("Research execution not found.")
+        serializer = ExecutionQueueRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         queued, attempt = queue_execution(
             execution.pk,
             request.user,
-            purpose=request.data.get("purpose", "research_analysis"),
+            purpose=serializer.validated_data["purpose"],
             request=request,
         )
         record_event(

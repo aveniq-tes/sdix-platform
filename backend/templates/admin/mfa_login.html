@@ -1,0 +1,25 @@
+{% extends "admin/mfa_base.html" %}
+{% load i18n %}
+{% block title %}{{ title }} | {{ site_title }}{% endblock %}
+{% block content %}
+  <div id="content-main">
+    <form method="post" id="login-form">
+      {% csrf_token %}
+      {% if form.non_field_errors %}<div class="errornote">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="form-row">
+        {% if form.username.errors %}{{ form.username.errors }}{% endif %}
+        <label for="id_username">{{ form.username.label }}:</label>
+        {{ form.username }}
+      </div>
+      <div class="form-row">
+        {% if form.password.errors %}{{ form.password.errors }}{% endif %}
+        <label for="id_password">{{ form.password.label }}:</label>
+        {{ form.password }}
+      </div>
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      <div class="submit-row">
+        <input type="submit" value="{% translate 'Log in' %}">
+      </div>
+    </form>
+  </div>
+{% endblock %}

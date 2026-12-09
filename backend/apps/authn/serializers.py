@@ -3,7 +3,8 @@ from rest_framework import serializers
 from .models import APIKey
 
 VALID_SCOPES = {
-    "organizations.read", "datasets.read", "datasets.write", "uploads.create",
+    "organizations.read", "projects.read", "projects.write",
+    "datasets.read", "datasets.write", "uploads.create",
     "claims.read", "claims.write", "evidence.write", "reviews.write", "audit.read",
     "grants.read", "grants.manage", "policy.check", "policy.simulate",
     "policy.change.read", "policy.change.simulate",
@@ -11,6 +12,7 @@ VALID_SCOPES = {
     "passports.read", "passports.create",
     "lineage.read", "lineage.write", "lineage.map",
     "readiness.read", "readiness.create",
+    "analytics.read",
     "transformations.read", "transformations.write", "transformations.approve", "transformations.execute",
     "transformations.verify", "transformations.redrive",
 }

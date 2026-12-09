@@ -3,6 +3,7 @@ from datetime import datetime
 from django.core.cache import cache
 from django.db.models import Min
 from django.utils import timezone
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -24,6 +25,7 @@ def _age_seconds(value, now):
 class InspectionOperationsView(APIView):
     """Admin-only operational snapshot; never returns dataset or event payloads."""
 
+    authentication_classes = [SessionAuthentication]
     permission_classes = [IsAdminUser]
 
     def get(self, request):

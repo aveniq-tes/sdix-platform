@@ -56,3 +56,33 @@ def register_oauth_start(request):
         cache.incr(key)
     except ValueError:
         cache.set(key, 1, timeout=600)
+
+
+def _mfa_keys(request, user, surface):
+    ip_fingerprint = hashlib.sha256(client_ip(request).encode("utf-8")).hexdigest()
+    return (
+        f"mini-admin:mfa:ip:{surface}:{ip_fingerprint}",
+        f"mini-admin:mfa:user:{surface}:{user.pk}",
+    )
+
+
+def is_mfa_locked(request, user, surface):
+    return any(
+        (cache.get(key) or 0) >= settings.MINI_ADMIN_MFA_MAX_ATTEMPTS
+        for key in _mfa_keys(request, user, surface)
+    )
+
+
+def register_mfa_failure(request, user, surface):
+    timeout = settings.MINI_ADMIN_MFA_LOCKOUT_SECONDS
+    for key in _mfa_keys(request, user, surface):
+        if cache.add(key, 1, timeout=timeout):
+            continue
+        try:
+            cache.incr(key)
+        except ValueError:
+            cache.set(key, 1, timeout=timeout)
+
+
+def clear_mfa_failures(request, user, surface):
+    cache.delete_many(_mfa_keys(request, user, surface))

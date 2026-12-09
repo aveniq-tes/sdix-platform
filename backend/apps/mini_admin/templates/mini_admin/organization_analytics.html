@@ -1,0 +1,120 @@
+{% extends "mini_admin/base.html" %}
+{% block title %}{{ organization.name }} intake analytics{% endblock %}
+{% block page_title %}{{ organization.name }} intake analytics{% endblock %}
+{% block content %}
+  <section class="panel" aria-labelledby="analytics-filters-title">
+    <div class="panel-header"><h2 id="analytics-filters-title">Analytics filters</h2></div>
+    <form method="get" class="analytics-filter" aria-label="Analytics filters">
+      <div class="field"><label for="analytics-start">From</label><input id="analytics-start" type="date" name="start" value="{{ selected_start }}"></div>
+      <div class="field"><label for="analytics-end">To</label><input id="analytics-end" type="date" name="end" value="{{ selected_end }}"></div>
+      <div class="field"><label for="analytics-granularity">Interval</label><select id="analytics-granularity" name="granularity"><option value="day"{% if selected_granularity == "day" %} selected{% endif %}>Daily</option><option value="week"{% if selected_granularity == "week" %} selected{% endif %}>Weekly</option><option value="month"{% if selected_granularity == "month" %} selected{% endif %}>Monthly</option></select></div>
+      <div class="field"><label for="analytics-purpose">Declared purpose</label><select id="analytics-purpose" name="purpose">{% for value, label in purposes %}<option value="{{ value }}"{% if selected_purpose == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <button type="submit" class="button button-primary">Apply filters</button>
+    </form>
+  </section>
+
+  {% if analytics_error %}<p class="alert alert-error" role="alert">{{ analytics_error }}</p>{% endif %}
+
+  {% if analytics %}
+    <p class="muted small">{{ analytics.reporting_period.start }} – {{ analytics.reporting_period.end }} · {{ analytics.granularity }} buckets · {{ analytics.purpose_label }} · Data as of {{ analytics.freshness.data_as_of }}</p>
+    {% if analytics.empty_state.is_empty %}<p class="analytics-empty" role="status">{{ analytics.empty_state.message }}</p>{% endif %}
+
+    <section class="stat-grid analytics-kpis" aria-label="Intake summary">
+      {% for card in summary_cards %}<article class="stat-card"><p class="stat-label">{{ card.label }}</p><p class="stat-value">{{ card.value }}</p></article>{% endfor %}
+    </section>
+    <section class="stat-grid analytics-kpis" aria-label="Current attention">
+      {% for card in attention_cards %}<article class="stat-card"><p class="stat-label">{{ card.label }}</p><p class="stat-value">{{ card.value }}</p></article>{% endfor %}
+    </section>
+
+    {% if analytics.partial.is_partial %}<div class="alert alert-warning" role="status"><strong>Partial data</strong><ul>{% for note in analytics.partial.notes %}<li>{{ note }}</li>{% endfor %}</ul></div>{% endif %}
+
+    <section class="panel analytics-panel" aria-labelledby="intake-trends-title">
+      <div class="panel-header"><div><h2 id="intake-trends-title">Intake and inspection trends</h2><p class="muted small">Selected period, {{ analytics.granularity }} intervals.</p></div></div>
+      <div class="analytics-chart-grid">{% for chart in analytics.chart_series %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=analytics %}{% endfor %}</div>
+      <div class="analytics-table-wrap"><table class="analytics-table"><caption>Intake activity table — accessible values by reporting interval</caption><thead><tr><th scope="col">Period</th><th scope="col">Artifacts received</th><th scope="col">Recorded bytes</th><th scope="col">Failed</th><th scope="col">Rejected</th><th scope="col">Inspection runs</th><th scope="col">Inspection failures</th><th scope="col">Readiness assessments</th></tr></thead><tbody>{% for row in analytics.daily %}<tr><th scope="row">{{ row.label }}</th><td>{{ row.artifacts_received }}</td><td>{{ row.artifact_bytes_received }}</td><td>{{ row.artifacts_failed }}</td><td>{{ row.artifacts_rejected }}</td><td>{{ row.inspection_runs }}</td><td>{{ row.inspection_failures }}</td><td>{{ row.readiness_assessments }}</td></tr>{% empty %}<tr><td colspan="8">No records are available for this period.</td></tr>{% endfor %}</tbody></table></div>
+    </section>
+
+    <section class="analytics-chart-grid" aria-label="Intake breakdowns">
+      <article class="panel analytics-panel" aria-labelledby="artifact-states-title"><div class="panel-header"><h2 id="artifact-states-title">Artifact states</h2></div><div class="analytics-table-wrap"><table class="analytics-table"><caption>Current state of artifacts created during the selected period</caption><thead><tr><th scope="col">State</th><th scope="col">Artifacts</th><th scope="col">Share</th></tr></thead><tbody>{% for item in analytics.breakdowns.artifact_states.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% endfor %}</tbody></table></div></article>
+      <article class="panel analytics-panel" aria-labelledby="artifact-formats-title"><div class="panel-header"><h2 id="artifact-formats-title">Artifact formats</h2></div><div class="analytics-table-wrap"><table class="analytics-table"><caption>Recorded format of artifacts received in the selected period</caption><thead><tr><th scope="col">Format</th><th scope="col">Artifacts</th><th scope="col">Share</th></tr></thead><tbody>{% for item in analytics.breakdowns.artifact_formats.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% empty %}<tr><td colspan="3">No artifact formats were recorded.</td></tr>{% endfor %}</tbody></table></div></article>
+      <article class="panel analytics-panel" aria-labelledby="inspection-states-title"><div class="panel-header"><h2 id="inspection-states-title">Inspection states</h2></div><div class="analytics-table-wrap"><table class="analytics-table"><caption>Current state of inspection runs created during the selected period</caption><thead><tr><th scope="col">State</th><th scope="col">Runs</th><th scope="col">Share</th></tr></thead><tbody>{% for item in analytics.breakdowns.inspection_states.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% endfor %}</tbody></table></div></article>
+      <article class="panel analytics-panel" aria-labelledby="readiness-outcomes-title"><div class="panel-header"><h2 id="readiness-outcomes-title">Readiness outcomes</h2></div><div class="analytics-table-wrap"><table class="analytics-table"><caption>Stored assessment outcomes for {{ analytics.purpose_label }} in the selected period; this is not an authorization grant</caption><thead><tr><th scope="col">Outcome</th><th scope="col">Assessments</th><th scope="col">Share</th></tr></thead><tbody>{% for item in analytics.breakdowns.readiness_outcomes.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% endfor %}</tbody></table></div></article>
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="readiness-drilldown-title">
+      <div class="panel-header"><div><h2 id="readiness-drilldown-title">Readiness drill-down</h2><p class="muted small">Immutable stored assessments for {{ analytics.purpose_label }}. This is not an authorization grant.</p></div></div>
+      {% if readiness.empty_state.is_empty %}
+        <p class="analytics-empty" role="status">{{ readiness.empty_state.message }}</p>
+      {% else %}
+        <section class="stat-grid analytics-kpis" aria-label="Readiness outcome summary">
+          {% for card in readiness_cards %}<article class="stat-card"><p class="stat-label">{{ card.label }}</p><p class="stat-value">{{ card.value }}</p></article>{% endfor %}
+        </section>
+        {% if readiness.partial.is_partial %}<div class="alert alert-warning" role="status"><strong>Partial readiness data</strong><ul>{% for note in readiness.partial.notes %}<li>{{ note }}</li>{% endfor %}</ul></div>{% endif %}
+        <div class="analytics-chart-grid">{% for chart in readiness.chart_series %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=readiness %}{% endfor %}</div>
+        <div class="analytics-table-wrap"><table class="analytics-table"><caption>Readiness activity table — accessible values by reporting interval</caption><thead><tr><th scope="col">Period</th><th scope="col">Assessments</th><th scope="col">Blocked</th><th scope="col">Requires review</th><th scope="col">Insufficient evidence</th></tr></thead><tbody>{% for row in readiness.daily %}<tr><th scope="row">{{ row.label }}</th><td>{{ row.readiness_assessments }}</td><td>{{ row.readiness_blocked }}</td><td>{{ row.readiness_requires_review }}</td><td>{{ row.readiness_insufficient_evidence }}</td></tr>{% empty %}<tr><td colspan="5">No intervals are available for this period.</td></tr>{% endfor %}</tbody></table></div>
+        <h3>Latest assessment per dataset version</h3>
+        <div class="analytics-table-wrap"><table class="analytics-table"><caption>Latest stored assessment per dataset version for {{ readiness.purpose_label }}. Snapshot integrity re-checks the stored checksum against the stored snapshot; it does not re-run readiness rules.</caption>
+          <thead><tr><th scope="col">Version</th><th scope="col">Outcome</th><th scope="col">Checks passed</th><th scope="col">Checks failed</th><th scope="col">Blockers</th><th scope="col">Missing evidence</th><th scope="col">Human review</th><th scope="col">Conditions</th><th scope="col">Engine / profile</th><th scope="col">Snapshot integrity</th><th scope="col">Created</th><th scope="col">Assessment</th></tr></thead>
+          <tbody>{% for row in readiness.latest_assessments %}<tr><th scope="row">v{{ row.dataset_version_number }}</th><td>{{ row.outcome_label }}</td><td>{{ row.counts.checks_passed }}</td><td>{{ row.counts.checks_failed }}</td><td>{{ row.counts.blockers }}</td><td>{{ row.counts.missing_evidence }}</td><td>{{ row.counts.human_review_reasons }}</td><td>{{ row.counts.conditions }}</td><td>{{ row.engine_version }} / {{ row.profile_version }}</td><td>{% if row.snapshot_integrity_ok %}Verified{% else %}Mismatch{% endif %}</td><td>{{ row.created_at|slice:":19" }}</td><td><code>{{ row.assessment_id }}</code></td></tr>{% empty %}<tr><td colspan="12">No assessments are available for this period.</td></tr>{% endfor %}</tbody></table></div>
+        <div class="analytics-chart-grid" aria-label="Readiness reason frequencies">
+          {% include "shared/analytics_breakdown.html" with title="Blocker frequency" breakdown=readiness.breakdowns.blockers chart_type="donut" %}
+          {% include "shared/analytics_breakdown.html" with title="Missing evidence frequency" breakdown=readiness.breakdowns.missing_evidence chart_type="donut" %}
+        </div>
+        <details><summary>Human review reasons and conditions</summary>
+          <div class="analytics-table-wrap"><table class="analytics-table"><caption>Recorded review reason codes across the latest assessments shown</caption><thead><tr><th scope="col">Reason</th><th scope="col">Occurrences</th></tr></thead><tbody>{% for item in readiness.breakdowns.human_review_reasons.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td></tr>{% empty %}<tr><td colspan="2">No human review reasons were recorded.</td></tr>{% endfor %}</tbody></table></div>
+          <div class="analytics-table-wrap"><table class="analytics-table"><caption>Recorded condition codes across the latest assessments shown</caption><thead><tr><th scope="col">Condition</th><th scope="col">Occurrences</th></tr></thead><tbody>{% for item in readiness.breakdowns.conditions.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td></tr>{% empty %}<tr><td colspan="2">No conditions were recorded.</td></tr>{% endfor %}</tbody></table></div>
+        </details>
+        <h3>Readiness data quality</h3>
+        <ul>{% for card in readiness_data_quality_cards %}<li><strong>{{ card.label }}:</strong> {{ card.value }}{% if card.value %} — recorded gap{% endif %}</li>{% endfor %}</ul>
+        <h3>Readiness metric definitions</h3>
+        <ul>{% for metric in readiness.metrics %}<li><strong>{{ metric.label }}</strong>: {{ metric.definition }} Source: {{ metric.source_of_truth }} Calculation: {{ metric.calculation }}</li>{% endfor %}</ul>
+        <h3>Readiness limitations</h3>
+        <ul>{% for limitation in readiness.limitations %}<li>{{ limitation }}</li>{% endfor %}</ul>
+      {% endif %}
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="trust-evidence-title">
+      <div class="panel-header"><div><h2 id="trust-evidence-title">Trust and evidence</h2><p class="muted small">Recorded claims, evidence links and append-only assessments. Unverified declarations are labelled; this is not a trust score.</p></div></div>
+      {% if trust.empty_state.is_empty %}
+        <p class="analytics-empty" role="status">{{ trust.empty_state.message }}</p>
+      {% else %}
+        <section class="stat-grid analytics-kpis" aria-label="Claim and evidence summary">
+          {% for card in trust_cards %}<article class="stat-card"><p class="stat-label">{{ card.label }}</p><p class="stat-value">{{ card.value }}</p></article>{% endfor %}
+        </section>
+        {% if trust.partial.is_partial %}<div class="alert alert-warning" role="status"><strong>Partial trust data</strong><ul>{% for note in trust.partial.notes %}<li>{{ note }}</li>{% endfor %}</ul></div>{% endif %}
+        {% if trust.review_signals %}<div class="alert alert-warning" role="status"><strong>Trust review signals</strong><ul>{% for note in trust.review_signals %}<li>{{ note }}</li>{% endfor %}</ul></div>{% endif %}
+        <div class="analytics-chart-grid">{% for chart in trust.chart_series %}{% include "shared/analytics_line_chart.html" with chart=chart analytics=trust %}{% endfor %}</div>
+        <div class="analytics-table-wrap"><table class="analytics-table"><caption>Claim and evidence activity table — accessible values by reporting interval</caption><thead><tr><th scope="col">Period</th><th scope="col">Claims received</th><th scope="col">Claim assessments</th><th scope="col">Evidence items received</th></tr></thead><tbody>{% for row in trust.daily %}<tr><th scope="row">{{ row.label }}</th><td>{{ row.claims_received }}</td><td>{{ row.claim_assessments }}</td><td>{{ row.evidence_items_received }}</td></tr>{% empty %}<tr><td colspan="4">No intervals are available for this period.</td></tr>{% endfor %}</tbody></table></div>
+        <h3>Claim status</h3>
+        <div class="analytics-table-wrap"><table class="analytics-table"><caption>Current claim status from the latest append-only assessment. Submitted claims are unverified declarations.</caption><thead><tr><th scope="col">Status</th><th scope="col">Claims</th><th scope="col">Share</th></tr></thead><tbody>{% for item in trust.breakdowns.claim_statuses.items %}<tr><th scope="row">{% if item.key == "submitted" %}Unverified ({{ item.label }}){% else %}{{ item.label }}{% endif %}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% endfor %}</tbody></table></div>
+        <h3>Evidence coverage</h3>
+        <section class="stat-grid analytics-kpis" aria-label="Evidence coverage counts">
+          {% for card in trust_coverage_cards %}<article class="stat-card"><p class="stat-label">{{ card.label }}</p><p class="stat-value">{{ card.value }}</p></article>{% endfor %}
+        </section>
+        <div class="analytics-chart-grid" aria-label="Evidence coverage distribution">
+          {% include "shared/analytics_breakdown.html" with title="Supporting evidence coverage" breakdown=trust.breakdowns.evidence_coverage chart_type="donut" %}
+        </div>
+        <h3>Claims by category</h3>
+        <div class="analytics-table-wrap"><table class="analytics-table"><caption>Claims received in the selected period by category and recorded evidence status</caption><thead><tr><th scope="col">Category</th><th scope="col">Claims</th><th scope="col">With support</th><th scope="col">Without support</th><th scope="col">Contradictions</th><th scope="col">Verified</th><th scope="col">Corroborated</th><th scope="col">Unverified</th><th scope="col">Disputed</th><th scope="col">Rejected</th></tr></thead><tbody>{% for row in trust.claim_category_coverage %}<tr><th scope="row">{{ row.label }}</th><td>{{ row.claims }}</td><td>{{ row.with_support }}</td><td>{{ row.without_support }}</td><td>{{ row.with_contradiction }}</td><td>{{ row.verified }}</td><td>{{ row.corroborated }}</td><td>{{ row.unverified }}</td><td>{{ row.disputed }}</td><td>{{ row.rejected }}</td></tr>{% empty %}<tr><td colspan="10">No claims were recorded for this period.</td></tr>{% endfor %}</tbody></table></div>
+        <div class="analytics-chart-grid" aria-label="Evidence and assessment distributions">
+          <article class="panel analytics-panel" aria-labelledby="evidence-kinds-title"><div class="panel-header"><h2 id="evidence-kinds-title">Evidence items by kind</h2></div><div class="analytics-table-wrap"><table class="analytics-table"><caption>Evidence items received in the selected period by kind</caption><thead><tr><th scope="col">Kind</th><th scope="col">Items</th><th scope="col">Share</th></tr></thead><tbody>{% for item in trust.breakdowns.evidence_kinds.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% endfor %}</tbody></table></div></article>
+          <article class="panel analytics-panel" aria-labelledby="assessment-methods-title"><div class="panel-header"><h2 id="assessment-methods-title">Claim assessments by method</h2></div><div class="analytics-table-wrap"><table class="analytics-table"><caption>Append-only claim assessments recorded in the selected period by method</caption><thead><tr><th scope="col">Method</th><th scope="col">Assessments</th><th scope="col">Share</th></tr></thead><tbody>{% for item in trust.breakdowns.assessment_methods.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% endfor %}</tbody></table></div></article>
+        </div>
+        <h3>Claim assessments by recorded status</h3>
+        <div class="analytics-table-wrap"><table class="analytics-table"><caption>Append-only claim assessments recorded in the selected period by status. Current claim status may differ.</caption><thead><tr><th scope="col">Recorded status</th><th scope="col">Assessments</th><th scope="col">Share</th></tr></thead><tbody>{% for item in trust.breakdowns.assessment_statuses.items %}<tr><th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.percentage }}%</td></tr>{% endfor %}</tbody></table></div>
+        <h3>Trust data quality</h3>
+        <ul>{% for card in trust_data_quality_cards %}<li><strong>{{ card.label }}:</strong> {{ card.value }}{% if card.value %} — recorded gap{% endif %}</li>{% endfor %}</ul>
+        <h3>Trust metric definitions</h3>
+        <ul>{% for metric in trust.metrics %}<li><strong>{{ metric.label }}</strong>: {{ metric.definition }} Source: {{ metric.source_of_truth }} Calculation: {{ metric.calculation }}</li>{% endfor %}</ul>
+        <h3>Trust limitations</h3>
+        <ul>{% for limitation in trust.limitations %}<li>{{ limitation }}</li>{% endfor %}</ul>
+      {% endif %}
+    </section>
+
+    <section class="panel analytics-panel" aria-labelledby="data-quality-title"><div class="panel-header"><h2 id="data-quality-title">Data quality and metric definitions</h2></div>
+      {% if data_quality_cards %}<ul>{% for card in data_quality_cards %}<li><strong>{{ card.label }}:</strong> {{ card.value }}{% if card.value %} — recorded quality gap{% endif %}</li>{% endfor %}</ul>{% endif %}
+      <h3>Metric definitions</h3><ul>{% for metric in analytics.metrics %}<li><strong>{{ metric.label }}</strong>: {{ metric.definition }} Source: {{ metric.source_of_truth }} Calculation: {{ metric.calculation }}</li>{% endfor %}</ul>
+      <h3>Limitations</h3><ul>{% for limitation in analytics.limitations %}<li>{{ limitation }}</li>{% endfor %}</ul>
+    </section>
+  {% endif %}
+{% endblock %}

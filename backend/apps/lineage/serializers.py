@@ -1,6 +1,7 @@
 import hashlib,json
 from urllib.parse import urlparse
 from rest_framework import serializers
+from config.fields import BoundedJSONField
 from .models import LineageEvent
 EVENTS=[(x,x) for x in LineageEvent.EventType.values]
 def facet_digest(value):
@@ -9,7 +10,7 @@ def facet_digest(value):
 class EntitySerializer(serializers.Serializer):
  namespace=serializers.CharField(max_length=255)
  name=serializers.CharField(max_length=512)
- facets=serializers.JSONField(required=False,default=dict)
+ facets=BoundedJSONField(required=False,default=dict,require_object=True,max_bytes=32*1024,max_nodes=2048,max_depth=10,max_container_items=256,max_string_length=8192)
  def validate_namespace(self,value):
   parsed=urlparse(value)
   if parsed.username or parsed.password:raise serializers.ValidationError("Namespace must not contain embedded credentials.")
@@ -22,14 +23,14 @@ class EntitySerializer(serializers.Serializer):
 class JobSerializer(serializers.Serializer):
  namespace=serializers.CharField(max_length=255)
  name=serializers.CharField(max_length=255)
- facets=serializers.JSONField(required=False,default=dict)
+ facets=BoundedJSONField(required=False,default=dict,require_object=True,max_bytes=32*1024,max_nodes=2048,max_depth=10,max_container_items=256,max_string_length=8192)
  def validate_facets(self,value):
   if not isinstance(value,dict):raise serializers.ValidationError("Facets must be a JSON object.")
   if len(value)>100:raise serializers.ValidationError("Maximum 100 facet keys.")
   return value
 class RunSerializer(serializers.Serializer):
  runId=serializers.UUIDField()
- facets=serializers.JSONField(required=False,default=dict)
+ facets=BoundedJSONField(required=False,default=dict,require_object=True,max_bytes=32*1024,max_nodes=2048,max_depth=10,max_container_items=256,max_string_length=8192)
  def validate_facets(self,value):
   if not isinstance(value,dict):raise serializers.ValidationError("Facets must be a JSON object.")
   if len(value)>100:raise serializers.ValidationError("Maximum 100 facet keys.")

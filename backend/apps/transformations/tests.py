@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
@@ -27,7 +27,7 @@ from apps.lineage.models import LineageEvent, LineageEventDataset
 from apps.organizations.models import Membership, Organization
 from apps.passport.models import PassportSnapshot
 from apps.policy.models import AccessGrant, GrantEvent, PolicyDecision
-from apps.policy.services import change_grant_lifecycle, create_grant
+from apps.policy.services import change_grant_lifecycle, create_grant, evaluate_access
 from django.utils import timezone
 
 from .models import (
@@ -510,6 +510,77 @@ class TransformationTrustLoopTests(TestCase):
             target_type="policy_decision", target_id=str(denied_decision.pk), event_type="policy.decision"
         ).exists())
         self.assertFalse(TransformationExecution.objects.exists())
+
+    @unittest.skipUnless(
+        connection.vendor == "postgresql",
+        "PostgreSQL transformation approval binding regression",
+    )
+    def test_approved_proposal_source_version_cannot_be_repointed_with_sql(self):
+        proposal = self.create_approved_proposal()
+        approval = proposal.approval
+        alternate_version = DatasetVersion.objects.create(
+            dataset=self.dataset,
+            version_number=2,
+            label="unapproved alternate source",
+            created_by=self.member,
+        )
+
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE transformations_transformationproposal "
+                        "SET source_version_id = %s WHERE id = %s",
+                        [alternate_version.pk, proposal.pk],
+                    )
+
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE transformations_transformationapproval "
+                        "SET decision = %s WHERE id = %s",
+                        [TransformationApproval.Decision.REJECTED, approval.pk],
+                    )
+
+        proposal.refresh_from_db()
+        approval.refresh_from_db()
+        self.assertEqual(proposal.source_version_id, self.source_version.pk)
+        self.assertEqual(approval.decision, TransformationApproval.Decision.APPROVED)
+
+    @unittest.skipUnless(
+        connection.vendor == "postgresql",
+        "PostgreSQL transformation decision binding regression",
+    )
+    def test_execution_decision_cannot_be_rebound_to_another_version_with_sql(self):
+        execution = self.create_succeeded_execution()
+        alternate_version = DatasetVersion.objects.create(
+            dataset=self.dataset,
+            version_number=999,
+            label="unapproved execution version",
+            created_by=self.member,
+        )
+        wrong_decision = evaluate_access(
+            actor=self.member,
+            dataset=self.dataset,
+            action="dataset.transform",
+            purpose=execution.proposal.purpose,
+            dataset_version=alternate_version,
+        )
+
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE transformations_transformationexecution "
+                        "SET execution_policy_decision_id = %s WHERE id = %s",
+                        [wrong_decision.pk, execution.pk],
+                    )
+
+        execution.refresh_from_db()
+        self.assertNotEqual(
+            execution.execution_policy_decision_id, wrong_decision.pk
+        )
 
     def test_duplicate_execution_requests_create_only_one_execution(self):
         proposal = self.create_approved_proposal()

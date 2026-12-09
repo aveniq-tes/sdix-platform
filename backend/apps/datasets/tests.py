@@ -90,6 +90,30 @@ class TenantSecurityTests(TestCase):
   r=self.client.post(f'/api/v1/organizations/{self.org_a.pk}/datasets/',{'name':'Denied'},format='json')
   self.assertEqual(r.status_code,403)
 
+ def test_auditor_demotion_blocks_dataset_update(self):
+  dataset=Dataset.objects.create(organization=self.org_a,name='Protected dataset',created_by=self.a)
+  Membership.objects.filter(organization=self.org_a,user=self.a).update(role=Membership.Role.AUDITOR)
+  self.client.force_authenticate(self.a)
+
+  response=self.client.patch(
+   f'/api/v1/datasets/{dataset.pk}/',
+   {'name':'Unauthorized change'},
+   format='json',
+  )
+
+  dataset.refresh_from_db()
+  self.assertEqual(response.status_code,403)
+  self.assertEqual(dataset.name,'Protected dataset')
+
+ def test_removed_membership_hides_dataset_detail_from_session_user(self):
+  dataset=Dataset.objects.create(organization=self.org_a,name='Membership dataset',created_by=self.a)
+  Membership.objects.filter(organization=self.org_a,user=self.a).update(is_active=False)
+  self.client.force_authenticate(self.a)
+
+  response=self.client.get(f'/api/v1/datasets/{dataset.pk}/')
+
+  self.assertEqual(response.status_code,404)
+
 class RegistryAPITests(TestCase):
  def setUp(self):
   self.client=APIClient()

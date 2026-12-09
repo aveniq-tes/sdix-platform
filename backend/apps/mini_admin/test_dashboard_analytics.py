@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group
 from django.core.cache import cache
 from django.http import HttpResponse
-from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -13,6 +13,7 @@ from apps.audit.models import AuditEvent
 from apps.datasets.models import Dataset, DatasetVersion
 from apps.inspection.models import InspectionRun
 from apps.intake.models import Artifact
+from apps.mini_admin.models import AdminMFADevice
 from apps.organizations.models import Membership, Organization
 from apps.projects.models import ResearchProject
 
@@ -35,6 +36,29 @@ from .dashboard_analytics import (
 User = get_user_model()
 
 
+def _force_admin_login_with_mfa(client, user):
+    device, _ = AdminMFADevice.objects.update_or_create(
+        user=user,
+        defaults={
+            "encrypted_secret": b"test-encrypted-factor",
+            "state": AdminMFADevice.State.CONFIRMED,
+            "credential_version": 1,
+        },
+    )
+    client.force_login(user)
+    session = client.session
+    session["_sdix_admin_mfa_credential_version"] = device.credential_version
+    session.save()
+
+
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "mini-admin-analytics-tests",
+        }
+    }
+)
 class DashboardAnalyticsTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -218,6 +242,25 @@ class DashboardRenderingTests(TestCase):
     def setUp(self):
         cache.clear()
 
+    def authenticate_mini_admin(self, user):
+        device, _ = AdminMFADevice.objects.update_or_create(
+            user=user,
+            defaults={
+                "encrypted_secret": b"test-encrypted-factor",
+                "state": AdminMFADevice.State.CONFIRMED,
+                "credential_version": 1,
+            },
+        )
+        response = HttpResponse()
+        issue_mini_admin_cookie(
+            response,
+            user,
+            credential_version=device.credential_version,
+        )
+        self.client.cookies[MINI_ADMIN_COOKIE_NAME] = response.cookies[
+            MINI_ADMIN_COOKIE_NAME
+        ].value
+
     def test_mini_admin_dashboard_is_a_concise_operational_overview(self):
         user = User.objects.create_user(
             username="mini-dashboard", password="safe-password"
@@ -225,12 +268,7 @@ class DashboardRenderingTests(TestCase):
         group, _ = Group.objects.get_or_create(name=MINI_ADMIN_ACCESS_GROUP)
         user.groups.add(group)
 
-        login_page = self.client.get(reverse("mini_admin:login"))
-        self.assertContains(login_page, "data-password-toggle")
-        self.client.post(
-            reverse("mini_admin:login"),
-            {"identifier": user.username, "password": "safe-password"},
-        )
+        self.authenticate_mini_admin(user)
         response = self.client.get(reverse("mini_admin:dashboard"))
 
         self.assertEqual(response.status_code, 200)
@@ -247,7 +285,7 @@ class DashboardRenderingTests(TestCase):
             email="dashboard@example.org",
             password="safe-password",
         )
-        self.client.force_login(staff)
+        _force_admin_login_with_mfa(self.client, staff)
 
         response = self.client.get(reverse("admin:index"))
 
@@ -264,7 +302,7 @@ class DashboardRenderingTests(TestCase):
             password="safe-password",
             is_staff=True,
         )
-        self.client.force_login(staff)
+        _force_admin_login_with_mfa(self.client, staff)
 
         response = self.client.get(reverse("admin:index"))
 
@@ -286,8 +324,20 @@ class AnalyticsPageAccessTests(TestCase):
         cache.clear()
 
     def _set_mini_admin_cookie(self, user):
+        device, _ = AdminMFADevice.objects.update_or_create(
+            user=user,
+            defaults={
+                "encrypted_secret": b"test-encrypted-factor",
+                "state": AdminMFADevice.State.CONFIRMED,
+                "credential_version": 1,
+            },
+        )
         response = HttpResponse()
-        issue_mini_admin_cookie(response, user)
+        issue_mini_admin_cookie(
+            response,
+            user,
+            credential_version=device.credential_version,
+        )
         self.client.cookies[MINI_ADMIN_COOKIE_NAME] = response.cookies[
             MINI_ADMIN_COOKIE_NAME
         ].value
@@ -347,7 +397,7 @@ class AnalyticsPageAccessTests(TestCase):
         limited_staff = User.objects.create_user(
             username="limited-analytics-staff", is_staff=True
         )
-        self.client.force_login(limited_staff)
+        _force_admin_login_with_mfa(self.client, limited_staff)
         denied = self.client.get(reverse("admin_analytics"))
         self.assertEqual(denied.status_code, 403)
 
@@ -356,7 +406,7 @@ class AnalyticsPageAccessTests(TestCase):
         )
         group, _ = Group.objects.get_or_create(name=FULL_DJANGO_ADMIN_GROUP)
         full_admin.groups.add(group)
-        self.client.force_login(full_admin)
+        _force_admin_login_with_mfa(self.client, full_admin)
 
         dashboard = self.client.get(reverse("admin:index"))
         self.assertEqual(dashboard.status_code, 200)

@@ -1,12 +1,13 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
+from config.fields import BoundedJSONField
 from apps.policy.models import AccessGrant
 from .models import ReadinessAssessment
 User=get_user_model()
 class ReadinessRequestSerializer(serializers.Serializer):
  purpose=serializers.ChoiceField(choices=AccessGrant.Purpose.choices)
  subject_user=serializers.PrimaryKeyRelatedField(queryset=User.objects.filter(is_active=True),required=False)
- declared_context=serializers.JSONField(required=False,default=dict)
+ declared_context=BoundedJSONField(required=False,default=dict,require_object=True,max_bytes=8*1024,max_nodes=64,max_depth=2,max_container_items=8,max_string_length=500)
  def validate_declared_context(self,value):
   if not isinstance(value,dict):raise serializers.ValidationError("Context must be a JSON object.")
   allowed={"description","geography","time_period","population","sampling_method","limitations","model_family","business_context"}

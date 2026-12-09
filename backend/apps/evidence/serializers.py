@@ -1,5 +1,6 @@
 from urllib.parse import urlparse
 from rest_framework import serializers
+from config.fields import BoundedJSONField
 from apps.datasets.models import Dataset,DatasetVersion
 from .models import Claim,ClaimAssessment,ClaimEvidenceLink,EvidenceItem
 
@@ -31,6 +32,16 @@ class EvidenceItemSerializer(serializers.ModelSerializer):
     dataset_version=serializers.PrimaryKeyRelatedField(queryset=DatasetVersion.objects.all(),required=False,allow_null=True)
     relation=serializers.ChoiceField(choices=ClaimEvidenceLink.Relation.choices,write_only=True,default=ClaimEvidenceLink.Relation.CONTEXT)
     link_note=serializers.CharField(max_length=1000,write_only=True,required=False,allow_blank=True)
+    metadata=BoundedJSONField(
+        max_bytes=4000,
+        max_nodes=256,
+        max_depth=6,
+        max_container_items=30,
+        max_string_length=2000,
+        required=False,
+        default=dict,
+        require_object=True,
+    )
     class Meta:
         model=EvidenceItem
         fields=['id','dataset','dataset_version','kind','title','description','source_uri','checksum_sha256','metadata','created_by','created_at','relation','link_note']
